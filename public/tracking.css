@@ -1,0 +1,65 @@
+/* MTMatrix — parcel tracking panel + parcel card (see tracking.js). Uses the design tokens from index.html. */
+.trk-panel,.trk-card{position:absolute;z-index:700;background:rgba(10,16,29,.94);border:1px solid var(--line-node);border-radius:var(--radius-md);
+  box-shadow:var(--shadow-panel);backdrop-filter:blur(10px);color:var(--text-body);font-size:12.5px;overflow:auto}
+.trk-panel[hidden],.trk-card[hidden]{display:none}
+.trk-panel{top:12px;right:12px;width:290px;max-height:calc(100% - 24px);padding:10px 12px 12px}
+.trk-card{top:12px;left:58px;width:300px;max-height:calc(100% - 64px);padding:12px 14px 14px}
+
+.trk-head{display:flex;align-items:center;gap:8px;margin-bottom:6px}
+.trk-title{font:600 10px var(--font-mono);letter-spacing:.14em;text-transform:uppercase;color:var(--cyan-300)}
+.trk-head select{flex:1 1 auto;min-width:0;padding:6px 28px 6px 10px;font-size:12.5px}
+.trk-x{flex:none;width:24px;height:24px;padding:0;border:0;border-radius:6px;background:transparent;color:var(--text-muted);font:500 18px/24px var(--font-core);cursor:pointer}
+.trk-x:hover{color:var(--text-primary);background:rgba(255,255,255,.1)}
+.trk-x.small{width:18px;height:18px;font-size:14px;line-height:18px}
+
+.trk-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:6px}
+.trk-row.end{justify-content:flex-end;margin-top:10px}
+.trk-tools{margin:0 0 4px}
+.trk-count{margin-left:auto;font-family:var(--font-mono);font-size:11px}
+.trk-link{background:none;border:none;padding:0;color:var(--cyan-300);font:500 12px var(--font-core);cursor:pointer}
+.trk-link:hover{text-decoration:underline}
+.trk-link.danger{color:var(--red-400)}
+.trk-muted{color:var(--text-muted)}
+.trk-lbl{display:block;margin:10px 0 5px;font:600 9.5px var(--font-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--text-muted)}
+
+.trk-brushes{display:flex;flex-direction:column;gap:4px}
+.trk-brush{display:flex;align-items:center;gap:8px;width:100%;padding:4px 6px;border:1px solid transparent;border-radius:9px;background:var(--bg-inset);
+  color:var(--text-body);font:500 12.5px var(--font-core);text-align:left;cursor:pointer}
+.trk-brush:hover{border-color:var(--line-hairline);background:var(--bg-node-hover)}
+.trk-brush.on{border-color:var(--cyan-400);background:rgba(34,194,224,.14);box-shadow:var(--glow-sm)}
+.trk-ico{width:24px;text-align:center;color:var(--cyan-200);font-size:14px}
+.trk-bl{flex:1 1 auto}
+.trk-color{flex:none;width:24px;height:22px;padding:0;border:1px solid rgba(255,255,255,.25);border-radius:6px;background:none;cursor:pointer}
+.trk-color::-webkit-color-swatch-wrapper{padding:2px}
+.trk-color::-webkit-color-swatch{border:none;border-radius:4px}
+.trk-label{flex:1 1 auto;min-width:0;background:transparent;border:1px solid transparent;border-radius:6px;padding:3px 6px;color:var(--text-primary);font:500 12.5px var(--font-core)}
+.trk-label:hover{border-color:var(--line-hairline)}
+.trk-label:focus{outline:none;border-color:var(--line-node);background:rgba(0,0,0,.25)}
+.trk-n{flex:none;min-width:20px;text-align:right;font:600 11px var(--font-mono);color:var(--text-muted)}
+
+.trk-foot{margin-top:12px;padding-top:10px;border-top:1px solid var(--line-hairline);display:flex;flex-wrap:wrap;gap:6px}
+.trk-small{padding:5px 11px;font-size:11.5px}
+.trk-backup{flex-basis:100%;font-size:11px;color:var(--text-muted)}
+.trk-backup.stale{color:var(--amber-400)}
+.trk-warn{margin-top:8px;font-size:11.5px;color:var(--red-400)}
+
+.trk-card-head{display:flex;align-items:flex-start;gap:8px}
+.trk-card-title{flex:1 1 auto;min-width:0}
+.trk-addr{color:var(--text-primary);font-weight:700;font-size:13.5px}
+.trk-geo{font-family:var(--font-mono);font-size:11px;color:var(--cyan-200);margin-top:2px}
+.trk-status-row{display:flex;align-items:center;gap:8px}
+.trk-status-row select{flex:1 1 auto;padding:7px 30px 7px 12px}
+.trk-sw{flex:none;width:16px;height:16px;border-radius:5px;border:1px solid rgba(255,255,255,.3)}
+.trk-hist,.trk-notes{list-style:none;margin:0;padding:0}
+.trk-hist li{display:flex;align-items:center;gap:7px;padding:2px 0;font-size:12px}
+.trk-dot{flex:none;width:9px;height:9px;border-radius:50%;border:1px solid rgba(255,255,255,.3)}
+.trk-when{margin-left:auto;font:500 10.5px var(--font-mono);color:var(--text-muted)}
+.trk-card textarea{width:100%;resize:vertical;min-height:48px;background:rgba(0,0,0,.25);border:1px solid var(--line-hairline);border-radius:9px;padding:7px 9px;
+  color:var(--text-primary);font:400 12.5px/1.45 var(--font-core)}
+.trk-card textarea:focus{outline:none;border-color:var(--line-node);box-shadow:var(--glow-sm)}
+.trk-notes{margin-top:10px;display:flex;flex-direction:column;gap:8px}
+.trk-notes li{padding:7px 9px;border-radius:9px;background:var(--bg-inset);border:1px solid var(--line-hairline)}
+.trk-note-meta{display:flex;align-items:center;justify-content:space-between;font:500 10.5px var(--font-mono);color:var(--text-muted);margin-bottom:3px}
+.trk-note-text{white-space:pre-wrap;overflow-wrap:anywhere;color:var(--text-body)}
+
+@media (max-width:900px){.trk-panel{width:250px}.trk-card{left:12px;top:auto;bottom:48px;width:calc(100% - 24px);max-height:55%}}

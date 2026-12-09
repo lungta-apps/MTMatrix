@@ -518,11 +518,14 @@ function arcgisToGeoJSON(features) {
     type: "FeatureCollection",
     features: (features || [])
       .filter((f) => f.geometry && Array.isArray(f.geometry.rings))
-      .map((f) => ({
-        type: "Feature",
-        properties: { PARCELID: f.attributes && (f.attributes.PARCELID || f.attributes.parcelid) },
-        geometry: { type: "Polygon", coordinates: f.geometry.rings },
-      })),
+      .map((f) => {
+        const a = f.attributes || {};
+        const props = { PARCELID: a.PARCELID || a.parcelid };
+        // Street address rides along when the query asked for it (/api/parcels does, for parcel tracking).
+        if (a.AddressLine1) props.ADDRESS = String(a.AddressLine1).trim();
+        if (a.CityStateZip) props.CITYSTATEZIP = String(a.CityStateZip).trim();
+        return { type: "Feature", properties: props, geometry: { type: "Polygon", coordinates: f.geometry.rings } };
+      }),
   };
 }
 
@@ -579,7 +582,7 @@ app.get("/api/parcels", async (req, res) => {
       geometryType: "esriGeometryEnvelope",
       inSR: "4326",
       spatialRel: "esriSpatialRelIntersects",
-      outFields: "PARCELID",
+      outFields: "PARCELID,AddressLine1,CityStateZip",
       returnGeometry: "true",
       outSR: "4326",
       maxAllowableOffset: String(maxOffset),

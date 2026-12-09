@@ -41,6 +41,13 @@ Built for Montana DOR appraisers, not the general public.
 **Side panel**
 - Properties list with per-property measurements, a line of total appraised values by year, and an estimated-value total (a rough sum of feature costs, not an appraisal).
 
+**Parcel tracking (construction tracking)**
+- The **Track** button on the map opens tracking mode. Make **tracking sets** (e.g. "2027 new construction, Billings West"), each with its own **legend**: colors with labels you choose (it starts with Foundation, Framing, Dried in, Complete, Revisit). Rename, recolor, add or delete colors any time.
+- **Paint parcels:** pick a color, then click parcels, or use **Box** / **Polygon** to paint a whole area (no 25-parcel cap; no property lookups). The **Eraser** clears a color. Painting doesn't add parcels to the Properties list.
+- **Parcel card:** with **Notes** picked (or right-click any parcel), a card shows the address, geocode, status, a dated **history** of status changes and **dated notes** (Ctrl+Enter adds one).
+- Painted parcels show at every zoom (with a dot when zoomed out). **Zoom to set** fits the map to them.
+- **Saved in your browser only** (IndexedDB) and kept between visits. Each person who opens the site has their own private tracking; nothing goes to the server. Clearing browser data erases it, so use **Export backup** (a `.json` file) and **Import** to restore it or move it to another computer. Localhost and the live site keep separate data.
+
 ---
 
 ## Data freshness (read this before trusting a number)
@@ -76,7 +83,9 @@ The server reshapes Montana's responses into one stable format, so if Montana's 
 MTMatrixRepo/
 ├─ server.js           Express proxy: 4 API routes + serves public/
 ├─ public/
-│  └─ index.html       The whole frontend: map, side panel, Feature Matrix, pop-out (HTML + CSS + JS in one file)
+│  ├─ index.html       The frontend: map, side panel, Feature Matrix, pop-out (HTML + CSS + JS in one file)
+│  ├─ tracking.js      Parcel tracking: sets, legend, painting, notes card, IndexedDB storage, backup files
+│  └─ tracking.css     Styles for the tracking panel and parcel card
 ├─ package.json        One dependency: express
 ├─ package-lock.json
 ├─ .gitignore
@@ -92,7 +101,7 @@ Leaflet 1.9.4 and SheetJS 0.18.5 (cdnjs); MapLibre GL 5.24.0 and @maplibre/mapli
 |---|---|---|
 | `GET /api/slice?geocode=&taxYear=` | One property: summary, dwelling details + depreciation ratings, appraisal history (total value per year), the unified feature list, `land` (Market Land + Ag/Forest items, `/MarketLand` + `/v1/AgForest`) and `owners` (`/v1/Properties/Owner`). `taxYear` is optional (defaults to the parcel's newest year). | cadastralapi |
 | `GET /api/parcel?geocode=` | One parcel's shape as GeoJSON | ArcGIS |
-| `GET /api/parcels?bbox=w,s,e,n` | All parcel shapes in the map view (simplified) | ArcGIS |
+| `GET /api/parcels?bbox=w,s,e,n` | All parcel shapes in the map view (simplified), with `ADDRESS` / `CITYSTATEZIP` when on file | ArcGIS |
 | `GET /api/address?q=` | Address → matching parcels (up to 25) | ArcGIS |
 | `GET /api/owner-search?name=&countyId=&taxYear=` | Parcels whose primary owner matches `name` exactly (ignoring case, commas/periods, extra spaces). `countyId` = 2-digit geocode county prefix (03 = Yellowstone). Filters Montana's loose `/v1/Properties/Search` results. | cadastralapi |
 
