@@ -6,6 +6,7 @@
 <title>MTMatrix</title>
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.0/dist/maplibre-gl.css">
+<link rel="stylesheet" href="tracking.css">
 <style>
   @import url("https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;700&display=swap");
 
@@ -311,6 +312,7 @@
   <symbol id="ic-dock" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M15 3v18"/></symbol>
   <symbol id="ic-sum" viewBox="0 0 24 24"><path d="M18 5H6l6 7-6 7h12"/></symbol>
   <symbol id="ic-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></symbol>
+  <symbol id="ic-brush" viewBox="0 0 24 24"><path d="M18.4 2.6a2 2 0 0 1 2.9 2.9L11 15.8 8.2 13Z"/><path d="M7 14.5c-2.2 0-3.5 1.6-3.5 3.5 0 1.3-.7 2-1.5 2.5 1 .6 2.3 1 3.5 1 2.5 0 4.5-1.7 4.5-4.2Z"/></symbol>
 </defs></svg>
 
 <div class="app">
@@ -344,9 +346,13 @@
         </select>
         <button class="btn" id="boxBtn"><svg class="icon"><use href="#ic-box"/></svg> Box</button>
         <button class="btn" id="polyBtn"><svg class="icon"><use href="#ic-poly"/></svg> Polygon</button>
+        <button class="btn" id="trackBtn" title="Track construction: paint parcels with your own colors and keep dated notes (saved in this browser)"><svg class="icon"><use href="#ic-brush"/></svg> Track</button>
       </div>
       <div class="map-wrap">
         <div id="map"></div>
+        <div class="trk-panel" id="trkPanel" hidden></div>
+        <div class="trk-card" id="trkCard" hidden></div>
+        <input type="file" id="trkFile" accept=".json,application/json" hidden>
         <div class="map-hint" id="mapHint"><span class="dot"></span> Search a geocode or address, or zoom in to load clickable parcels</div>
       </div>
     </section>
@@ -519,6 +525,7 @@
       // Click: add an unlisted parcel, or find a listed one in the table (click it again to clear the highlight).
       layer.on("click",function(){
         if(tool!=="none") return;               // don't act while drawing a box/polygon
+        if(window.MTTrack && MTTrack.active()){ MTTrack.parcelClick(feat); return; }   // tracking mode: paint / notes
         var pid=feat.properties.PARCELID;
         if(!isListed(pid)){ addProperty(pid,false); return; }
         if(focusG===norm(pid)) clearFocus();
@@ -528,6 +535,7 @@
       layer.on("contextmenu",function(e){
         if(e && e.originalEvent) L.DomEvent.preventDefault(e.originalEvent);
         if(tool!=="none") return;
+        if(window.MTTrack && MTTrack.active()){ MTTrack.parcelRightClick(feat); return; }
         var pid=feat.properties.PARCELID;
         if(isListed(pid)) removeByPid(pid);
       });
@@ -594,7 +602,7 @@
   var loadTimer=null;
   function scheduleLoad(){ clearTimeout(loadTimer); loadTimer=setTimeout(loadParcelsInView,350); }
   async function loadParcelsInView(){
-    if(map.getZoom() < MINZOOM){ parcelLayer.clearLayers(); setHint("Zoom in to load clickable parcels"); return; }
+    if(map.getZoom() < MINZOOM){ parcelLayer.clearLayers(); setHint("Zoom in to load clickable parcels"); if(window.MTTrack) MTTrack.afterParcelsLoad(); return; }
     var b=map.getBounds();
     var bbox=[b.getWest(),b.getSouth(),b.getEast(),b.getNorth()].join(",");
     setHint("Loading parcels…");
@@ -608,6 +616,7 @@
       focusLayer.eachLayer(function(l){ if(l.bringToFront) l.bringToFront(); });   // keep the amber highlight above freshly loaded parcels
       var n=(fc.features||[]).length;
       setHint(n+" parcel"+(n===1?"":"s")+" in view"+(fc.exceededTransferLimit?" (zoom in for all)":"")+" · click to add or find in table · right-click to remove");
+      if(window.MTTrack) MTTrack.afterParcelsLoad();   // tracking mode: keep painted parcels on top + its own hint
     }catch(e){ setHint("Could not load parcels"); }
   }
   map.on("moveend", scheduleLoad);
@@ -1162,14 +1171,16 @@
     return layer.getBounds().getCenter();
   }
   function collectAndAdd(testFn, emptyMsg){
-    var pids=[];
+    var pids=[], feats=[];
     parcelLayer.eachLayer(function(layer){
       try{
-        if(layer.feature && layer.feature.properties && testFn(parcelPoint(layer)))
-          pids.push(layer.feature.properties.PARCELID);
+        if(layer.feature && layer.feature.properties && testFn(parcelPoint(layer))){
+          pids.push(layer.feature.properties.PARCELID); feats.push(layer.feature);
+        }
       }catch(e){}
     });
     if(!pids.length){ showToast(emptyMsg); return; }
+    if(window.MTTrack && MTTrack.active()){ MTTrack.paintMany(feats); return; }   // tracking mode: paint the area
     addMany(pids);
   }
 
@@ -1886,7 +1897,16 @@
   $("mtXlsx").addEventListener("click",function(){ exportXlsx(window); });
 
   setTab(activeTab);
+
+  // What public/tracking.js (parcel tracking) needs from this page.
+  window.MTCore={
+    map:map, parcelLayer:parcelLayer, MINZOOM:MINZOOM,
+    esc:esc, norm:norm, showToast:showToast, setHint:setHint,
+    rows:function(){ return rows; },
+    drawing:function(){ return tool!=="none"; }
+  };
 })();
 </script>
+<script src="tracking.js"></script>
 </body>
 </html>
