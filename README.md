@@ -24,7 +24,8 @@ Built for Montana DOR appraisers, not the general public.
 - **Search by primary owner.** Type an owner name, pick a county (one at a time), and every parcel whose *primary* owner matches loads into the list (up to 50) and is highlighted on the map. Matching is exact except for capitalization, commas/periods and extra spaces, so `kraus ricinda l` finds `KRAUS, RICINDA L`, but `KRAUS RICINDA` does not.
 - **Tabs: Features · Owner · Land** (a Summary tab is marked "soon"). Every tab shows the same listed parcels. Owner = all owners (primary marked), ownership %, interest type, mailing address. Land = category/subcategory (e.g. `RP, Residential Property`), Market Land (method, type, sq ft or acres) and Ag/Forest land (acres per acre type + total). On the Land tab, **land type chips** filter the list (click to hide/show a type, Shift-click to show only that type) and **Totals** sums the listed properties' land: Market Land square feet and acres (each item counted under its method), Ag/Forest acres per acre type, and an all-land acre total. The sidebar, tables, exports and totals all follow the map view and the land type filter (footer shows shown/total, e.g. `3/15`). The **Table** button opens the matrix for whichever tab is showing (Feature, Owner or Land Matrix) and stays on it until it's closed; exports follow that table.
 - **Parcel map.** Search flies the map to the parcel. At zoom 16+ parcel outlines load and can be clicked. Below zoom 16, listed parcels are still drawn (outline + dot), so county-wide owner search results stay visible zoomed out.
-- **Map selection tools.** Click a parcel to add it, right-click a listed parcel to remove it, or select an area with **Box** or **Polygon** (up to 25 parcels per area selection).
+- **Map selection tools.** Click a parcel to add it, right-click a listed parcel to remove it, or select an area with **Box** or **Polygon** (up to 50 parcels per area selection).
+- **Resizable layout.** Drag the divider between the map and Properties to give either side more room (arrow keys work when it's focused; double-click resets). Remembered on this browser.
 - **Basemap picker.** OpenFreeMap Dark (vector, default, sharp to zoom 20), Esri Dark Gray, or Esri World Imagery. Your choice is remembered; `?basemap=ofm|esri|imagery` in the URL overrides it.
 
 **The Feature Matrix (table)**
@@ -43,7 +44,7 @@ Built for Montana DOR appraisers, not the general public.
 
 **Parcel tracking (construction tracking)**
 - The **Track** button on the map opens tracking mode. Make **tracking sets** (e.g. "2027 new construction, Billings West"), each with its own **legend**: colors with labels you choose (it starts with Foundation, Framing, Dried in, Complete, Revisit). Rename, recolor, add or delete colors any time.
-- **Paint parcels:** pick a color, then click parcels, or use **Box** / **Polygon** to paint a whole area (no 25-parcel cap; no property lookups). The **Eraser** clears a color. Painting doesn't add parcels to the Properties list.
+- **Paint parcels:** pick a color, then click parcels, or use **Box** / **Polygon** to paint a whole area (no parcel cap; no property lookups). The **Eraser** clears a color. Painting doesn't add parcels to the Properties list.
 - **Parcel card:** with **Notes** picked (or right-click any parcel), a card shows the address, geocode, status, a dated **history** of status changes and **dated notes** (Ctrl+Enter adds one).
 - Painted parcels show at every zoom (with a dot when zoomed out). **Zoom to set** fits the map to them.
 - **Saved in your browser only** (IndexedDB) and kept between visits. Each person who opens the site has their own private tracking; nothing goes to the server. Clearing browser data erases it, so use **Export backup** (a `.json` file) and **Import** to restore it or move it to another computer. Localhost and the live site keep separate data.
@@ -165,7 +166,7 @@ Other useful test parcels:
 ## Things to know
 
 - **Not an official API.** `cadastralapi` backs the state's own web page and can change without notice. The code tolerates missing fields and empty lists; keep it that way.
-- **Be a good citizen.** Results are cached for 5 minutes and area selections are capped at 25 parcels.
+- **Be a good citizen.** Results are cached for 5 minutes and area selections are capped at 50 parcels.
 - **Geocode formats are mixed.** Parcels added from the map or address search use the ArcGIS hyphen-less form (`03103332101220000`); typed geocodes keep hyphens.
 - **Address search is ArcGIS only.** `cadastralapi` has no address search.
 - **Map building footprints** on the OpenFreeMap basemap come from OpenStreetMap and can be missing in places; switch basemaps if so.
@@ -181,7 +182,7 @@ Other useful test parcels:
 - Normalize geocode display to the hyphenated `2-4-2-1-2-2-4` form.
 - Pin the Geocode column beside Address when scrolling sideways.
 - More one-value-per-property columns from data already fetched: utility rating, year built, SFLA, beds/baths, style, grade, basement, garage, heating/cooling, RCNLD, % good; Summary legal description, S/T/R.
-- "Load more" past the 25-parcel area cap and the 50-parcel owner search cap.
+- "Load more" past the 50-parcel area cap and the 50-parcel owner search cap.
 - Commit the Vercel run config to the repo so deployment is documented in code.
 - **Values on the map** is in progress on branch `feature/values-on-map` (not merged): Google satellite basemap, value labels, a property card with Street View, value colors on the dark basemaps.
 

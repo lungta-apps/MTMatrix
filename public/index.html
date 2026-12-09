@@ -75,7 +75,16 @@
   .spinner{width:15px;height:15px;border-radius:50%;border:2px solid rgba(255,255,255,.25);border-top-color:var(--cyan-300);animation:spin .7s linear infinite}
   @keyframes spin{to{transform:rotate(360deg)}}
 
-  main{flex:1 1 auto;display:grid;grid-template-columns:1.5fr 1fr;gap:18px;padding:18px 22px 22px;min-height:0}
+  /* Map | divider | Properties. Dragging the divider sets --mapfr / --listfr (saved on this browser). */
+  main{flex:1 1 auto;display:grid;grid-template-columns:minmax(320px,var(--mapfr,1.5fr)) 18px minmax(300px,var(--listfr,1fr));gap:0;padding:18px 22px 22px;min-height:0}
+  .splitter{position:relative;cursor:col-resize;touch-action:none;outline:none}
+  .splitter::before{content:"";position:absolute;top:0;bottom:0;left:50%;width:2px;transform:translateX(-50%);border-radius:2px;background:transparent;transition:background .15s}
+  .splitter::after{content:"";position:absolute;top:50%;left:50%;width:6px;height:44px;transform:translate(-50%,-50%);border-radius:4px;
+    background:var(--ink-5);box-shadow:inset 0 0 0 1px rgba(255,255,255,.06);transition:background .15s,box-shadow .15s}
+  .splitter:hover::before,.splitter.dragging::before,.splitter:focus-visible::before{background:var(--line-node)}
+  .splitter:hover::after,.splitter.dragging::after,.splitter:focus-visible::after{background:var(--cyan-400);box-shadow:var(--glow-sm)}
+  body.resizing{cursor:col-resize;user-select:none}
+  body.resizing iframe,body.resizing #map{pointer-events:none}
   .panel{background:var(--bg-panel);border:1px solid var(--line-hairline);border-radius:var(--radius-panel);box-shadow:var(--shadow-panel);display:flex;flex-direction:column;min-height:0;overflow:hidden}
   .panel-head{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:14px 16px;border-bottom:1px solid var(--line-hairline)}
   .panel-head h2{margin:0;font-size:14px;font-weight:700;color:var(--text-primary);letter-spacing:.01em;display:flex;align-items:center;gap:8px}
@@ -286,7 +295,7 @@
   .addr-item .a2{font-size:12px;color:var(--text-muted)}
   .addr-item .geo{font-family:var(--font-mono);font-size:11px;color:var(--cyan-300);margin-top:2px}
 
-  @media (max-width:900px){main{grid-template-columns:1fr;grid-auto-rows:minmax(320px,auto)}.app{height:auto;min-height:100vh}.search input{width:150px}.foot-note{display:none}}
+  @media (max-width:900px){main{grid-template-columns:1fr;grid-auto-rows:minmax(320px,auto);gap:18px}.splitter{display:none}.app{height:auto;min-height:100vh}.search input{width:150px}.foot-note{display:none}}
   @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 </style>
 </head>
@@ -356,6 +365,9 @@
         <div class="map-hint" id="mapHint"><span class="dot"></span> Search a geocode or address, or zoom in to load clickable parcels</div>
       </div>
     </section>
+
+    <div class="splitter" id="splitter" role="separator" aria-orientation="vertical" aria-label="Resize map and Properties" tabindex="0"
+      title="Drag to resize the map and Properties · double-click to reset"></div>
 
     <section class="panel">
       <div class="tabs">
@@ -508,6 +520,47 @@
   })();
   setTimeout(function(){ map.invalidateSize(); },200);
   window.addEventListener("resize", function(){ map.invalidateSize(); });
+
+  // ---------- Divider between the map and Properties ----------
+  // Drag (or arrow keys) to share the width; double-click resets to the default 60/40. Saved as the map's share.
+  (function(){
+    var el=$("splitter"), main=el.parentNode, DEF=0.6, MIN=0.2, MAX=0.8, frame=0;
+    function apply(r,save){
+      r=Math.max(MIN,Math.min(MAX,r));
+      main.style.setProperty("--mapfr",r+"fr"); main.style.setProperty("--listfr",(1-r)+"fr");
+      el.setAttribute("aria-valuenow",Math.round(r*100));
+      if(!frame) frame=requestAnimationFrame(function(){ frame=0; map.invalidateSize({pan:false}); });
+      if(save) try{ localStorage.setItem("mtmatrix.split",String(r)); }catch(e){}
+      return r;
+    }
+    function current(){
+      var a=main.children[0].getBoundingClientRect().width, b=main.children[2].getBoundingClientRect().width;
+      return a/(a+b||1);
+    }
+    var saved=null; try{ saved=parseFloat(localStorage.getItem("mtmatrix.split")); }catch(e){}
+    if(saved>0) apply(saved,false);
+    el.addEventListener("pointerdown",function(e){
+      if(e.button!==0) return;
+      e.preventDefault(); el.setPointerCapture(e.pointerId);
+      el.classList.add("dragging"); document.body.classList.add("resizing");
+      var box=main.getBoundingClientRect(), cs=getComputedStyle(main);
+      var left=box.left+parseFloat(cs.paddingLeft), width=box.width-parseFloat(cs.paddingLeft)-parseFloat(cs.paddingRight)-el.offsetWidth;
+      function move(ev){ apply((ev.clientX-left-el.offsetWidth/2)/width,false); }
+      function up(){
+        el.removeEventListener("pointermove",move); el.removeEventListener("pointerup",up); el.removeEventListener("pointercancel",up);
+        el.classList.remove("dragging"); document.body.classList.remove("resizing");
+        apply(current(),true); map.invalidateSize();
+      }
+      el.addEventListener("pointermove",move); el.addEventListener("pointerup",up); el.addEventListener("pointercancel",up);
+    });
+    el.addEventListener("dblclick",function(){ apply(DEF,true); });
+    el.addEventListener("keydown",function(e){
+      var step=e.shiftKey?0.1:0.03;
+      if(e.key==="ArrowLeft"){ e.preventDefault(); apply(current()-step,true); }
+      else if(e.key==="ArrowRight"){ e.preventDefault(); apply(current()+step,true); }
+      else if(e.key==="Home"){ e.preventDefault(); apply(DEF,true); }
+    });
+  })();
 
   function selSet(){ var s={}; rows.forEach(function(r){ s[norm(r.property.geocode)]=true; }); return s; }
   // Listed parcels the map should highlight: everything except land types switched off in the Land tab filter.
@@ -1098,12 +1151,12 @@
   });
 
   // ---------- Area-select tools: box (drag) + polygon (click points) ----------
-  // opts.cap = most parcels to load at once (default 25); opts.fit = zoom the map to them afterwards.
+  // opts.cap = most parcels to load at once (default 50); opts.fit = zoom the map to them afterwards.
   async function addMany(pids,opts){
     opts=opts||{};
     var fresh=pids.filter(function(p){ return p && !rows.some(function(r){return norm(r.property.geocode)===norm(p);}); });
     if(!fresh.length){ showToast("Those parcels are already in the list"); if(opts.fit) fitToListed(pids); return; }
-    var CAP=opts.cap||25;
+    var CAP=opts.cap||50;
     if(fresh.length>CAP){ showToast("Selected "+fresh.length+" — loading the first "+CAP); fresh=fresh.slice(0,CAP); }
     var taxYear=$("taxyear").value, added=0, i=0;
     setHint("Loading "+fresh.length+" parcels…");
