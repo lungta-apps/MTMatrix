@@ -977,6 +977,7 @@
     $("stCost").textContent=money(featCost);
     // A highlighted parcel that left the list (removed or cleared) loses its highlight.
     if(focusG && !isListed(focusG)){ focusSeq++; focusG=null; focusLayer.clearLayers(); }
+    if(window.MTTrack) MTTrack.selectionChanged();   // tracking panel offers the selected parcels as a set
 
     var html="";
     if(lastError){ html+='<div class="banner err"><svg class="icon"><use href="#ic-warn"/></svg><span>'+esc(lastError)+'</span></div>'; }
@@ -1956,7 +1957,9 @@
     map:map, parcelLayer:parcelLayer, MINZOOM:MINZOOM,
     esc:esc, norm:norm, showToast:showToast, setHint:setHint,
     rows:function(){ return rows; },
-    drawing:function(){ return tool!=="none"; }
+    drawing:function(){ return tool!=="none"; },
+    loadedFeature:function(k){ var fc=loadedShape(k); return fc ? fc.features[0] : null; },
+    shapeOf:function(geocode){ return loadedShape(norm(geocode)) || getShape(geocode); }
   };
 })();
 </script>

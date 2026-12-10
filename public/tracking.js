@@ -1,14 +1,16 @@
 // MTMatrix — Parcel tracking (construction tracking).
 //
-// The user makes "tracking sets" (e.g. "2027 new construction, Billings West"). Each set has its own legend of
-// colors with labels the user chooses (Foundation, Framing, …). Parcels are painted with a legend color, and each
-// painted parcel can carry dated notes and keeps a history of its status changes.
+// A "tracking set" is a group of parcels the user picked: select parcels on the map (click, Box or Polygon), click
+// Track and name the set. Those parcels — and only those — make up the set. Each member starts white (the base
+// color); the user paints members with legend colors (Foundation, Framing, …), tags them with short labels whose
+// meaning the user writes down (e.g. NQ = Non-qual), and keeps dated notes. Every status change is kept as history.
 //
 // Everything is saved in THIS browser only (IndexedDB), so each person who opens the site has their own private
 // tracking data; nothing is sent to the server. Export / Import of a backup file moves it between computers.
 //
 // Hooks into index.html through window.MTCore (map, parcel layer, helpers). index.html calls back into
-// window.MTTrack when tracking mode is on: parcel clicks, right-clicks, Box/Polygon areas, parcel loads.
+// window.MTTrack when tracking mode is on: parcel clicks, right-clicks, Box/Polygon areas, parcel loads, and
+// whenever the selected parcels change.
 (function(){
   "use strict";
   var C = window.MTCore;
@@ -61,124 +63,222 @@
   document.addEventListener("visibilitychange", function(){ if(document.visibilityState === "hidden") flush(); });
 
   // ---------- Data ----------
+  var BASE = "#ffffff";               // members with no color yet
   var DEFAULT_LEGEND = [
     ["Foundation", "#f2c14e"], ["Framing", "#4a9df8"], ["Dried in", "#b085f6"], ["Complete", "#4ed9b0"], ["Revisit", "#f06a6a"]
   ];
-  var NEW_COLORS = ["#f2c14e","#4a9df8","#b085f6","#4ed9b0","#f06a6a","#e061c9","#6ae6f7","#ff8f3f","#9be15d","#ffffff"];
+  var NEW_COLORS = ["#f2c14e","#4a9df8","#b085f6","#4ed9b0","#f06a6a","#e061c9","#6ae6f7","#ff8f3f","#9be15d","#8a94a6"];
   function uid(){ return Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }
   function nowIso(){ return new Date().toISOString(); }
+  function plural(n, one, many){ return n + " " + (n === 1 ? one : (many || one + "s")); }
   function newSet(name){
     return { id: uid(), name: name, created: nowIso(), updated: nowIso(),
       legend: DEFAULT_LEGEND.map(function(l){ return {id: uid(), label: l[0], color: l[1]}; }),
-      parcels: {} };
+      labels: [], parcels: {} };
+  }
+  // Fill in fields that older saves / backups don't have yet.
+  function normSet(s){
+    if(!Array.isArray(s.labels)) s.labels = [];
+    Object.keys(s.parcels).forEach(function(k){
+      var p = s.parcels[k];
+      if(!Array.isArray(p.labels)) p.labels = [];
+      if(!Array.isArray(p.notes)) p.notes = [];
+      if(!Array.isArray(p.history)) p.history = [];
+    });
+    return s;
   }
   var sets = [], cur = null;
-  var brush = "notes";               // "notes" (open the card), a legend id (paint), or "erase"
+  var brush = "notes";               // "notes" (open the card), a legend id (paint), "lab:<id>" (label), or "erase"
   var open = false, cardKey = null, cardFeature = null;
 
   function legendById(id){ return cur && cur.legend.filter(function(l){ return l.id === id; })[0] || null; }
+  function labelById(id){ return cur && cur.labels.filter(function(l){ return l.id === id; })[0] || null; }
+  function brushLabel(){ return brush.indexOf("lab:") === 0 ? labelById(brush.slice(4)) : null; }
   function setById(id){ return sets.filter(function(s){ return s.id === id; })[0] || null; }
-  function selectSet(id){
-    cur = setById(id) || sets[0] || null;
-    if(cur) try{ localStorage.setItem("mtmatrix.trackSet", cur.id); }catch(e){}
-    if(brush !== "notes" && brush !== "erase" && !legendById(brush)) brush = "notes";
+  function brushValid(){ return brush === "notes" || brush === "erase" || !!legendById(brush) || !!brushLabel(); }
+  // id null = back to the list of sets (no set open; map clicks select parcels as usual).
+  function selectSet(id, zoom){
+    cur = setById(id);
+    if(!brushValid()) brush = "notes";
     closeCard(); drawAll(); renderPanel(); updateHint();
+    fillShapes().then(function(){ if(zoom) zoomToSet(); });
+  }
+
+  // ---------- Selected parcels (the Properties list) ----------
+  function selRows(){ return C.rows() || []; }
+  function selNotIn(s){ return selRows().filter(function(r){ return !(s && s.parcels[norm(r.property.geocode)]); }); }
+  function addRows(s, rows){
+    var n = 0;
+    rows.forEach(function(r){
+      var k = norm(r.property.geocode);
+      if(!k || s.parcels[k]) return;
+      var f = C.loadedFeature(k);
+      s.parcels[k] = {geocode: r.property.geocode, address: r.property.address || "", csz: r.property.cityStateZip || "",
+        status: null, labels: [], notes: [], history: [], shape: f ? f.geometry : null, added: nowIso()};
+      n++;
+    });
+    return n;
+  }
+  function createFromSelection(){
+    var rows = selRows();
+    if(!rows.length){ toast("Select parcels on the map first (click them, or use Box or Polygon)"); return false; }
+    var n = promptName("Name the tracking set for the " + plural(rows.length, "selected parcel") + " (e.g. 2027 new construction, Billings West):", "");
+    if(!n) return false;
+    var s = newSet(n); addRows(s, rows); sets.push(s); save(s);
+    brush = "notes"; selectSet(s.id, true);
+    toast("Tracking set “" + n + "” made with " + plural(rows.length, "parcel"));
+    return true;
+  }
+  function addSelectionToCur(){
+    if(!cur) return;
+    var n = addRows(cur, selNotIn(cur));
+    if(!n){ toast("All selected parcels are already in “" + cur.name + "”"); return; }
+    save(cur); drawAll(); renderPanel();
+    fillShapes();
+    toast("Added " + plural(n, "parcel") + " to “" + cur.name + "”");
   }
 
   // ---------- Map layers ----------
-  // Painted parcels are drawn on their own clickable layer (so they show and can be clicked at any zoom);
-  // below the clickable-parcel zoom a dot marks each one so small parcels stay findable.
-  var shapeLayer = L.layerGroup(), dotLayer = L.layerGroup();
+  // Members are drawn on their own clickable layer (so they show and can be clicked at any zoom). Below the
+  // clickable-parcel zoom a dot marks each one so small parcels stay findable; zoomed in, labels sit on the parcel
+  // and a small amber dot in a corner means the parcel has notes.
+  var shapeLayer = L.layerGroup(), dotLayer = L.layerGroup(), markLayer = L.layerGroup();
+  var MARKZOOM = 15;
   function styleFor(p){
-    var l = legendById(p.status);
-    if(l) return {color: l.color, weight: 2, opacity: 1, fillColor: l.color, fillOpacity: 0.45};
-    // Notes but no status: dashed outline.
-    return {color: "#e8f2fb", weight: 1.6, opacity: .9, dashArray: "4 3", fillColor: "#e8f2fb", fillOpacity: 0.06};
+    var l = legendById(p.status), c = l ? l.color : BASE;
+    return {color: c, weight: 2, opacity: 1, fillColor: c, fillOpacity: l ? 0.45 : 0.28};
   }
   function featureOf(key, p){
     return {type: "Feature", properties: {PARCELID: p.geocode, ADDRESS: p.address, CITYSTATEZIP: p.csz}, geometry: p.shape};
   }
+  // The shape's north-east-most corner (a real vertex of its outline), for the note dot.
+  function cornerOf(geom){
+    var best = null, score = -Infinity, polys = geom.type === "Polygon" ? [geom.coordinates] : geom.type === "MultiPolygon" ? geom.coordinates : [];
+    polys.forEach(function(poly){ (poly[0] || []).forEach(function(pt){
+      var s = pt[1] + 0.66 * pt[0];      // a degree of longitude is ~2/3 of a degree of latitude in Montana
+      if(s > score){ score = s; best = pt; }
+    }); });
+    return best ? L.latLng(best[1], best[0]) : null;
+  }
+  function labelText(p){
+    return p.labels.map(labelById).filter(Boolean).map(function(l){ return l.code; }).join(" · ");
+  }
   function drawAll(){
-    shapeLayer.clearLayers(); dotLayer.clearLayers();
+    shapeLayer.clearLayers(); dotLayer.clearLayers(); markLayer.clearLayers();
     if(!cur) return;
     Object.keys(cur.parcels).forEach(function(k){
       var p = cur.parcels[k];
       if(!p.shape) return;
       var feat = featureOf(k, p), gj;
       try{ gj = L.geoJSON(feat, {style: function(){ return styleFor(p); }}); }catch(e){ return; }
-      // While Box / Polygon is drawing, let clicks fall through to the map so corners land on painted parcels too.
+      // While Box / Polygon is drawing, let clicks fall through to the map so corners land on members too.
       gj.on("click", function(e){ if(C.drawing()) return; L.DomEvent.stop(e); parcelClick(feat); });
       gj.on("contextmenu", function(e){ if(e.originalEvent) L.DomEvent.preventDefault(e.originalEvent); if(C.drawing()) return; L.DomEvent.stop(e); openCard(feat); });
       gj.addTo(shapeLayer);
       if(cardKey === k) gj.eachLayer(function(l){ if(l.setStyle) l.setStyle({weight: 3.5}); });
       var l = legendById(p.status), c = gj.getBounds().getCenter();
-      L.circleMarker(c, {radius: 5, color: "#03060c", weight: 1.5, fillColor: l ? l.color : "#e8f2fb", fillOpacity: .95, interactive: false}).addTo(dotLayer);
+      L.circleMarker(c, {radius: 5, color: "#03060c", weight: 1.5, fillColor: l ? l.color : BASE, fillOpacity: .95, interactive: false}).addTo(dotLayer);
+      var txt = labelText(p);
+      if(txt) L.marker(c, {interactive: false, keyboard: false,
+        icon: L.divIcon({className: "trk-lab-ic", html: "<span>" + esc(txt) + "</span>", iconSize: null})}).addTo(markLayer);
+      var corner = p.notes.length ? cornerOf(p.shape) : null;
+      if(corner) L.marker(corner, {interactive: false, keyboard: false,
+        icon: L.divIcon({className: "trk-note-ic", iconSize: [8, 8], iconAnchor: [11, -3]})}).addTo(markLayer);
     });
-    dotVisibility();
+    layerVisibility();
   }
-  function dotVisibility(){
-    var show = open && map.getZoom() < C.MINZOOM;
-    if(show && !map.hasLayer(dotLayer)) dotLayer.addTo(map);
-    else if(!show && map.hasLayer(dotLayer)) map.removeLayer(dotLayer);
+  function layerVisibility(){
+    var z = map.getZoom();
+    [[dotLayer, open && z < C.MINZOOM], [markLayer, open && z >= MARKZOOM]].forEach(function(x){
+      if(x[1] && !map.hasLayer(x[0])) x[0].addTo(map);
+      else if(!x[1] && map.hasLayer(x[0])) map.removeLayer(x[0]);
+    });
   }
-  map.on("zoomend", dotVisibility);
+  map.on("zoomend", layerVisibility);
 
-  // ---------- Painting ----------
-  function keyOf(feat){ return norm(feat.properties.PARCELID); }
-  function entryFor(feat, create){
-    var k = keyOf(feat), p = cur.parcels[k];
-    if(!p && create){
-      p = cur.parcels[k] = {geocode: feat.properties.PARCELID, address: "", csz: "", status: null, notes: [], history: [], shape: null, added: nowIso()};
+  // Members saved without a shape (e.g. selected by owner search while zoomed out): look their shapes up.
+  var fetching = {}, noShape = {};
+  function fillShapes(){
+    var s = cur;
+    if(!s) return Promise.resolve();
+    var todo = Object.keys(s.parcels).filter(function(k){ return !s.parcels[k].shape && !fetching[k] && !noShape[k]; });
+    if(!todo.length) return Promise.resolve();
+    var i = 0, got = 0;
+    function worker(){
+      if(i >= todo.length) return Promise.resolve();
+      var k = todo[i++], p = s.parcels[k];
+      fetching[k] = true;
+      return Promise.resolve().then(function(){ return C.shapeOf(p.geocode); }).then(function(fc){
+        var f = fc && fc.features && fc.features[0];
+        if(f && f.geometry){ p.shape = f.geometry; got++; } else noShape[k] = true;
+      }, function(){}).then(function(){ delete fetching[k]; return worker(); });
     }
-    if(p){
-      // Keep address + shape current from what the map has loaded.
-      var row = findRow(k);
-      p.address = feat.properties.ADDRESS || p.address || (row && row.property.address) || "";
-      p.csz = feat.properties.CITYSTATEZIP || p.csz || (row && row.property.cityStateZip) || "";
-      if(feat.geometry && (!p.shape || create)) p.shape = feat.geometry;
-    }
-    return p;
+    var workers = []; for(var w = 0; w < Math.min(6, todo.length); w++) workers.push(worker());
+    return Promise.all(workers).then(function(){ if(got){ save(s); if(s === cur) drawAll(); } });
   }
-  function findRow(k){ return (C.rows() || []).filter(function(r){ return norm(r.property.geocode) === k; })[0] || null; }
+
+  // ---------- Painting (members only) ----------
+  function keyOf(feat){ return norm(feat.properties.PARCELID); }
+  function findRow(k){ return selRows().filter(function(r){ return norm(r.property.geocode) === k; })[0] || null; }
+  // Keep a member's address + shape current from what the map has loaded.
+  function refresh(p, feat){
+    var row = findRow(keyOf(feat));
+    p.address = feat.properties.ADDRESS || p.address || (row && row.property.address) || "";
+    p.csz = feat.properties.CITYSTATEZIP || p.csz || (row && row.property.cityStateZip) || "";
+    if(feat.geometry && !p.shape) p.shape = feat.geometry;
+  }
   function setStatus(p, status){
     if(p.status === status) return false;
     p.status = status;
     p.history.push({at: nowIso(), status: status});
     return true;
   }
-  // An entry with no status and no notes is dropped (keeps the set clean after erasing).
-  function prune(k){ var p = cur.parcels[k]; if(p && !p.status && !p.notes.length) delete cur.parcels[k]; }
-  function paint(feat){
-    if(!keyOf(feat)) return 0;          // a shape with no parcel ID can't be tracked
-    if(brush === "erase"){
-      var p = entryFor(feat, false);
-      if(!p) return 0;
-      var changed = setStatus(p, null); prune(keyOf(feat));
-      return changed ? 1 : 0;
-    }
+  function setLabel(p, id, on){
+    var has = p.labels.indexOf(id) >= 0;
+    if(on === has) return false;
+    if(on) p.labels.push(id); else p.labels = p.labels.filter(function(x){ return x !== id; });
+    return true;
+  }
+  // labelOn: for a label brush, true = add, false = remove.
+  function paint(p, labelOn){
+    if(brush === "erase") return setStatus(p, null) ? 1 : 0;
+    var lab = brushLabel();
+    if(lab) return setLabel(p, lab.id, labelOn) ? 1 : 0;
     var l = legendById(brush);
-    if(!l) return 0;
-    return setStatus(entryFor(feat, true), l.id) ? 1 : 0;
+    return l && setStatus(p, l.id) ? 1 : 0;
   }
   function parcelClick(feat){
     if(!cur) return;
     if(!keyOf(feat)){ toast("This shape has no parcel ID on Montana's map, so it can't be tracked"); return; }
-    if(brush === "notes"){ openCard(feat); return; }
-    var n = paint(feat);
+    var p = cur.parcels[keyOf(feat)];
+    if(brush === "notes" || !p){
+      if(!p && brush !== "notes") toast("That parcel isn't in “" + cur.name + "” — right-click it to add it");
+      else openCard(feat);
+      return;
+    }
+    refresh(p, feat);
+    var lab = brushLabel();
+    var n = paint(p, lab ? p.labels.indexOf(lab.id) < 0 : undefined);
     if(n){ save(cur); drawAll(); renderPanel(); refreshCard(); }
-    if(brush === "erase") toast(n ? "Color cleared" : "That parcel has no color");
   }
   function paintMany(features){
     if(!cur) return;
-    if(brush === "notes"){ toast("Pick a color (or the eraser) first, then draw the area"); return; }
+    if(brush === "notes"){ toast("Pick a color, label or the eraser first, then draw the area"); return; }
+    var members = features.filter(function(f){ return cur.parcels[keyOf(f)]; }).map(function(f){ var p = cur.parcels[keyOf(f)]; refresh(p, f); return p; });
+    if(!members.length){ toast("None of those parcels are in “" + cur.name + "”"); return; }
+    var lab = brushLabel();
+    // Label brush over an area: add the label, or take it off if every member there already has it.
+    var labelOn = lab ? !members.every(function(p){ return p.labels.indexOf(lab.id) >= 0; }) : undefined;
     var n = 0;
-    features.forEach(function(f){ n += paint(f); });
+    members.forEach(function(p){ n += paint(p, labelOn); });
     save(cur); drawAll(); renderPanel(); refreshCard();
-    var l = legendById(brush);
-    toast(brush === "erase" ? ("Cleared " + n + " parcel" + (n === 1 ? "" : "s")) : ("Painted " + n + " parcel" + (n === 1 ? "" : "s") + " “" + l.label + "”"));
+    var l = legendById(brush), what = plural(n, "parcel");
+    toast(brush === "erase" ? "Set " + what + " back to white"
+      : lab ? (labelOn ? "Labeled " + what + " “" + lab.code + "”" : "Took “" + lab.code + "” off " + what)
+      : "Painted " + what + " “" + l.label + "”");
   }
 
-  // ---------- Parcel card (status, history, dated notes) ----------
+  // ---------- Parcel card (color, labels, history, dated notes) ----------
   function fmtDate(iso, withTime){
     var d = new Date(iso);
     if(isNaN(d)) return "";
@@ -190,9 +290,9 @@
     if(!cur) return;
     if(!keyOf(feat)){ toast("This shape has no parcel ID on Montana's map, so it can't be tracked"); return; }
     cardKey = keyOf(feat); cardFeature = feat;
-    entryFor(feat, false);        // refresh address on an existing entry
+    var p = cur.parcels[cardKey]; if(p) refresh(p, feat);
     renderCard(); drawAll();
-    setTimeout(function(){ var t = document.getElementById("trkNote"); if(t) t.focus(); }, 0);
+    if(p) setTimeout(function(){ var t = document.getElementById("trkNote"); if(t) t.focus(); }, 0);
   }
   function closeCard(){
     var was = cardKey; cardKey = null; cardFeature = null;
@@ -206,30 +306,43 @@
     var p = cur.parcels[cardKey], f = cardFeature;
     var addr = (p && p.address) || f.properties.ADDRESS || "", csz = (p && p.csz) || f.properties.CITYSTATEZIP || "";
     var geo = (p && p.geocode) || f.properties.PARCELID;
-    var status = p ? p.status : null;
     var h = '<div class="trk-card-head"><div class="trk-card-title">'
       + '<div class="trk-addr">' + (addr ? esc(addr) : '<span class="trk-muted">No address on file</span>') + '</div>'
       + (csz ? '<div class="trk-muted">' + esc(csz) + '</div>' : '')
       + '<div class="trk-geo">' + esc(geo) + '</div></div>'
       + '<button class="trk-x" data-k="close" title="Close" aria-label="Close">&times;</button></div>';
-    h += '<label class="trk-lbl" for="trkStatus">Status</label><div class="trk-status-row">'
-      + '<span class="trk-sw" style="background:' + esc(legendById(status) ? legendById(status).color : "transparent") + '"></span>'
-      + '<select id="trkStatus"><option value="">No status</option>'
+    if(!p){
+      h += '<p class="trk-muted trk-out">This parcel isn’t in “' + esc(cur.name) + '”.</p>'
+        + '<div class="trk-row"><button class="btn primary trk-small" data-k="addone">Add it to this set</button></div>';
+      el.innerHTML = h; el.hidden = false; return;
+    }
+    var status = p.status, sl = legendById(status);
+    h += '<label class="trk-lbl" for="trkStatus">Color</label><div class="trk-status-row">'
+      + '<span class="trk-sw" style="background:' + esc(sl ? sl.color : BASE) + '"></span>'
+      + '<select id="trkStatus"><option value="">White (no color yet)</option>'
       + cur.legend.map(function(l){ return '<option value="' + esc(l.id) + '"' + (l.id === status ? " selected" : "") + '>' + esc(l.label) + '</option>'; }).join("")
       + '</select></div>';
-    var hist = p ? p.history.slice().reverse() : [];
+    h += '<div class="trk-lbl">Labels</div>';
+    if(cur.labels.length){
+      h += '<div class="trk-chips">' + cur.labels.map(function(l){
+        var on = p.labels.indexOf(l.id) >= 0;
+        return '<button class="trk-chip' + (on ? " on" : "") + '" data-k="toglab" data-id="' + esc(l.id) + '" title="' + esc(l.meaning || l.code) + (on ? " — click to remove" : " — click to add") + '">'
+          + esc(l.code) + (l.meaning ? '<span>' + esc(l.meaning) + '</span>' : '') + '</button>';
+      }).join("") + '</div>';
+    } else h += '<div class="trk-muted">No labels yet — add them in the Tracking panel.</div>';
+    var hist = p.history.slice().reverse();
     if(hist.length){
       h += '<div class="trk-lbl">History</div><ul class="trk-hist">' + hist.slice(0, 6).map(function(x){
         var l = legendById(x.status);
-        return '<li><span class="trk-dot" style="background:' + esc(l ? l.color : "transparent") + '"></span>'
-          + (l ? esc(l.label) : (x.status ? '<span class="trk-muted">(deleted color)</span>' : '<span class="trk-muted">Cleared</span>'))
+        return '<li><span class="trk-dot" style="background:' + esc(l ? l.color : (x.status ? "transparent" : BASE)) + '"></span>'
+          + (l ? esc(l.label) : (x.status ? '<span class="trk-muted">(deleted color)</span>' : '<span class="trk-muted">White</span>'))
           + '<span class="trk-when">' + esc(fmtDate(x.at)) + '</span></li>';
       }).join("") + (hist.length > 6 ? '<li class="trk-muted">… ' + (hist.length - 6) + ' earlier</li>' : '') + '</ul>';
     }
     h += '<label class="trk-lbl" for="trkNote">Notes</label>'
       + '<textarea id="trkNote" rows="2" placeholder="Add a note… (Ctrl+Enter to save)"></textarea>'
       + '<div class="trk-row"><button class="btn primary trk-small" data-k="addnote">Add note</button></div>';
-    var notes = p ? p.notes.slice().reverse() : [];
+    var notes = p.notes.slice().reverse();
     if(notes.length){
       h += '<ul class="trk-notes">' + notes.map(function(n){
         return '<li><div class="trk-note-meta">' + esc(fmtDate(n.at, true))
@@ -237,14 +350,14 @@
           + '<div class="trk-note-text">' + esc(n.text) + '</div></li>';
       }).join("") + '</ul>';
     }
-    if(p) h += '<div class="trk-row end"><button class="trk-link" data-k="untrack">Remove from tracking</button></div>';
+    h += '<div class="trk-row end"><button class="trk-link" data-k="untrack">Remove from this set</button></div>';
     el.innerHTML = h; el.hidden = false;
   }
   function addNote(){
+    var p = cur && cur.parcels[cardKey];
     var t = document.getElementById("trkNote"), text = t ? t.value.trim() : "";
+    if(!p) return;
     if(!text){ toast("Type a note first"); return; }
-    var p = entryFor(cardFeature, true);
-    if(!p.shape){ toast("Can't place this parcel on the map yet — zoom in and try again"); return; }
     p.notes.push({id: uid(), at: nowIso(), text: text});
     save(cur); drawAll(); renderPanel(); renderCard();
   }
@@ -256,49 +369,75 @@
       var k = b.dataset.k, p = cur.parcels[cardKey];
       if(k === "close") closeCard();
       else if(k === "addnote") addNote();
+      else if(k === "addone" && !p && cardFeature){
+        var f = cardFeature;
+        cur.parcels[cardKey] = {geocode: f.properties.PARCELID, address: f.properties.ADDRESS || "", csz: f.properties.CITYSTATEZIP || "",
+          status: null, labels: [], notes: [], history: [], shape: f.geometry || null, added: nowIso()};
+        refresh(cur.parcels[cardKey], f);
+        save(cur); drawAll(); renderPanel(); renderCard(); fillShapes();
+      }
+      else if(k === "toglab" && p){
+        setLabel(p, b.dataset.id, p.labels.indexOf(b.dataset.id) < 0);
+        save(cur); drawAll(); renderPanel(); renderCard();
+      }
       else if(k === "delnote" && p){
         if(!confirm("Delete this note?")) return;
         p.notes = p.notes.filter(function(n){ return n.id !== b.dataset.id; });
-        prune(cardKey); save(cur); drawAll(); renderPanel(); renderCard();
+        save(cur); drawAll(); renderPanel(); renderCard();
       }
       else if(k === "untrack" && p){
-        if((p.notes.length || p.history.length > 1) && !confirm("Remove this parcel from “" + cur.name + "”? Its notes and history will be deleted.")) return;
-        delete cur.parcels[cardKey]; save(cur); closeCard(); drawAll(); renderPanel();
+        if((p.notes.length || p.history.length) && !confirm("Remove this parcel from “" + cur.name + "”? Its notes and history will be deleted.")) return;
+        delete cur.parcels[cardKey]; save(cur); drawAll(); renderPanel(); renderCard();
       }
     });
     el.addEventListener("change", function(e){
       if(e.target.id !== "trkStatus" || !cur) return;
-      var v = e.target.value || null, p = entryFor(cardFeature, !!v);
+      var p = cur.parcels[cardKey];
       if(!p) return;
-      if(v && !p.shape){ toast("Can't place this parcel on the map yet — zoom in and try again"); delete cur.parcels[cardKey]; renderCard(); return; }
-      setStatus(p, v); prune(cardKey); save(cur); drawAll(); renderPanel(); renderCard();
+      setStatus(p, e.target.value || null); save(cur); drawAll(); renderPanel(); renderCard();
     });
     el.addEventListener("keydown", function(e){
       if(e.target.id === "trkNote" && e.key === "Enter" && (e.ctrlKey || e.metaKey)){ e.preventDefault(); addNote(); }
     });
   })();
 
-  // ---------- Tracking panel (sets, legend / brushes, backup) ----------
+  // ---------- Tracking panel (sets, selection, colors, labels, backup) ----------
   function counts(){
-    var c = {}, total = 0;
-    if(cur) Object.keys(cur.parcels).forEach(function(k){ var s = cur.parcels[k].status || ""; c[s] = (c[s] || 0) + 1; total++; });
-    c._total = total; return c;
+    var c = {}, lc = {}, total = 0;
+    if(cur) Object.keys(cur.parcels).forEach(function(k){
+      var p = cur.parcels[k], s = p.status || ""; c[s] = (c[s] || 0) + 1; total++;
+      p.labels.forEach(function(id){ lc[id] = (lc[id] || 0) + 1; });
+    });
+    c._total = total; c._labels = lc; return c;
   }
   function lastBackup(){ try{ return localStorage.getItem("mtmatrix.trackBackup"); }catch(e){ return null; } }
+  var shownSel = -1;   // how many selected parcels the panel last offered to add (to re-render only on a change)
   function renderPanel(){
     var el = document.getElementById("trkPanel");
     if(!open){ el.hidden = true; return; }
-    var c = counts(), h = "";
-    h += '<div class="trk-head"><span class="trk-title">Tracking</span>'
-      + '<select id="trkSet" title="Tracking set">' + sets.map(function(s){ return '<option value="' + esc(s.id) + '"' + (cur && s.id === cur.id ? " selected" : "") + '>' + esc(s.name) + '</option>'; }).join("")
-      + '<option value="__new">+ New set…</option></select>'
-      + '<button class="trk-x" data-k="close" title="Close tracking" aria-label="Close tracking">&times;</button></div>';
-    if(cur){
+    var c = counts(), h = "", fresh = selNotIn(cur);
+    shownSel = fresh.length;
+    var closeBtn = '<button class="trk-x" data-k="close" title="Close tracking" aria-label="Close tracking">&times;</button>';
+    if(!cur){
+      // List of sets + New set. Nothing is open, so map clicks select parcels as usual.
+      var nSel = selRows().length;
+      h += '<div class="trk-head"><span class="trk-title">Tracking sets</span><span class="trk-grow"></span>' + closeBtn + '</div>';
+      if(sets.length){
+        h += '<div class="trk-sets">' + sets.map(function(s){
+          var n = Object.keys(s.parcels).length;
+          return '<button class="trk-setbtn" data-open="' + esc(s.id) + '"><span class="trk-bl">' + esc(s.name) + '</span><span class="trk-n">' + n + '</span></button>';
+        }).join("") + '</div>';
+      } else h += '<p class="trk-muted trk-empty">No tracking sets yet.</p>';
+      h += '<div class="trk-row"><button class="btn primary trk-small" data-k="newfromsel">+ New set' + (nSel ? ' from ' + plural(nSel, "selected parcel") : '') + '</button></div>';
+      if(!nSel) h += '<div class="trk-muted trk-tip">Select parcels on the map first (click them, or use Box or Polygon).</div>';
+    } else {
+      h += '<div class="trk-head"><button class="trk-link trk-back" data-k="back" title="Back to all sets">‹ Sets</button>'
+        + '<span class="trk-setname" title="' + esc(cur.name) + '">' + esc(cur.name) + '</span>' + closeBtn + '</div>';
       h += '<div class="trk-row trk-tools">'
         + '<button class="trk-link" data-k="rename">Rename</button><button class="trk-link" data-k="zoom">Zoom to set</button>'
         + '<button class="trk-link danger" data-k="delset">Delete set</button>'
-        + '<span class="trk-muted trk-count">' + c._total + ' parcel' + (c._total === 1 ? '' : 's') + '</span></div>';
-      h += '<div class="trk-lbl">Click a color, then click parcels to paint them</div><div class="trk-brushes">';
+        + '<span class="trk-muted trk-count">' + plural(c._total, "parcel") + '</span></div>';
+      h += '<div class="trk-lbl">Colors · click one, then click parcels</div><div class="trk-brushes">';
       h += '<button class="trk-brush' + (brush === "notes" ? " on" : "") + '" data-brush="notes"><span class="trk-ico">✎</span><span class="trk-bl">Notes — click a parcel to open it</span></button>';
       cur.legend.forEach(function(l){
         h += '<div class="trk-brush' + (brush === l.id ? " on" : "") + '" data-brush="' + esc(l.id) + '">'
@@ -307,9 +446,22 @@
           + '<span class="trk-n">' + (c[l.id] || 0) + '</span>'
           + '<button class="trk-x small" data-k="delcolor" data-id="' + esc(l.id) + '" title="Delete this color" aria-label="Delete color">&times;</button></div>';
       });
-      h += '<button class="trk-brush' + (brush === "erase" ? " on" : "") + '" data-brush="erase"><span class="trk-ico">⌫</span><span class="trk-bl">Eraser — clear a parcel’s color</span>'
-        + (c[""] ? '<span class="trk-n" title="Parcels with notes but no color">' + c[""] + '</span>' : '') + '</button>';
+      h += '<button class="trk-brush' + (brush === "erase" ? " on" : "") + '" data-brush="erase"><span class="trk-ico">⌫</span><span class="trk-bl">Eraser — back to white</span></button>';
       h += '</div><div class="trk-row"><button class="trk-link" data-k="addcolor">+ Add color</button></div>';
+      h += '<div class="trk-lbl">Labels</div><div class="trk-brushes">';
+      cur.labels.forEach(function(l){
+        h += '<div class="trk-brush' + (brush === "lab:" + l.id ? " on" : "") + '" data-brush="lab:' + esc(l.id) + '">'
+          + '<input class="trk-code" data-labcode="' + esc(l.id) + '" value="' + esc(l.code) + '" maxlength="8" title="Label shown on the map">'
+          + '<input class="trk-label" data-labmean="' + esc(l.id) + '" value="' + esc(l.meaning || "") + '" maxlength="80" placeholder="What it means" title="What this label means">'
+          + '<span class="trk-n">' + (c._labels[l.id] || 0) + '</span>'
+          + '<button class="trk-x small" data-k="dellabel" data-id="' + esc(l.id) + '" title="Delete this label" aria-label="Delete label">&times;</button></div>';
+      });
+      h += '</div><div class="trk-row"><button class="trk-link" data-k="addlabel">+ Add label</button></div>';
+      h += '<div class="trk-lbl">Parcels</div>';
+      if(fresh.length) h += '<div class="trk-row"><button class="btn trk-small" data-k="addsel">Add ' + plural(fresh.length, "selected parcel") + ' to this set</button></div>';
+      else h += '<div class="trk-muted trk-tip">To add parcels: go back to Sets, select them on the map, then open this set.</div>';
+      el.innerHTML = h; el.hidden = false;
+      return;
     }
     var lb = lastBackup(), stale = !lb || (Date.now() - new Date(lb).getTime() > 14 * 864e5);
     h += '<div class="trk-foot"><button class="btn trk-small" data-k="export">Export backup</button>'
@@ -324,15 +476,13 @@
     n = n == null ? null : n.replace(/\s+/g, " ").trim();
     return n ? n.slice(0, 80) : null;
   }
-  function createSet(){
-    var n = promptName("Name the new tracking set (e.g. 2027 new construction, Billings West):", "");
-    if(!n) { renderPanel(); return; }
-    var s = newSet(n); sets.push(s); save(s); selectSet(s.id); setBrush("notes");
-  }
   function zoomToSet(){
     var b = null;
-    shapeLayer.eachLayer(function(l){ var lb = l.getBounds(); if(lb.isValid()) b = b ? b.extend(lb) : L.latLngBounds(lb.getSouthWest(), lb.getNorthEast()); });
-    if(b) map.fitBounds(b, {maxZoom: 18, padding: [40, 40]}); else toast("Nothing painted in this set yet");
+    if(cur) Object.keys(cur.parcels).forEach(function(k){
+      var p = cur.parcels[k]; if(!p.shape) return;
+      try{ var lb = L.geoJSON(p.shape).getBounds(); if(lb.isValid()) b = b ? b.extend(lb) : L.latLngBounds(lb.getSouthWest(), lb.getNorthEast()); }catch(e){}
+    });
+    if(b) map.fitBounds(b, {maxZoom: 18, padding: [40, 40]}); else toast("This set has no parcels on the map yet");
   }
   (function wirePanel(){
     var el = document.getElementById("trkPanel");
@@ -342,20 +492,22 @@
       if(b){
         var k = b.dataset.k;
         if(k === "close") setOpen(false);
+        else if(k === "back") selectSet(null);
+        else if(k === "newfromsel") createFromSelection();
+        else if(k === "addsel") addSelectionToCur();
         else if(k === "rename" && cur){ var n = promptName("Rename this tracking set:", cur.name); if(n){ cur.name = n; save(cur); renderPanel(); } }
         else if(k === "zoom") zoomToSet();
         else if(k === "delset" && cur){
           var nP = Object.keys(cur.parcels).length;
-          if(!confirm("Delete the tracking set “" + cur.name + "”" + (nP ? " and everything in it (" + nP + " parcel" + (nP === 1 ? "" : "s") + ", notes and history)" : "") + "? This can’t be undone unless you have a backup.")) return;
+          if(!confirm("Delete the tracking set “" + cur.name + "”" + (nP ? " and everything in it (" + plural(nP, "parcel") + ", notes and history)" : "") + "? This can’t be undone unless you have a backup.")) return;
           var id = cur.id; delete dirty[id];
           sets = sets.filter(function(s){ return s.id !== id; });
           if(storageOk) dbDelete(id).catch(function(){});
-          if(!sets.length){ var s = newSet("My tracking"); sets.push(s); save(s); }
-          selectSet(sets[0].id);
+          selectSet(sets[0] ? sets[0].id : null);
         }
         else if(k === "addcolor" && cur){
           var used = cur.legend.map(function(l){ return l.color; });
-          var col = NEW_COLORS.filter(function(x){ return used.indexOf(x) < 0; })[0] || "#ffffff";
+          var col = NEW_COLORS.filter(function(x){ return used.indexOf(x) < 0; })[0] || "#8a94a6";
           var l = {id: uid(), label: "New color", color: col};
           cur.legend.push(l); save(cur); brush = l.id; renderPanel(); updateHint();
           var inp = el.querySelector('[data-label="' + l.id + '"]'); if(inp){ inp.focus(); inp.select(); }
@@ -363,22 +515,38 @@
         else if(k === "delcolor" && cur){
           var lg = legendById(b.dataset.id), used2 = counts()[b.dataset.id] || 0;
           if(!lg) return;
-          if(!confirm("Delete the color “" + lg.label + "”?" + (used2 ? " " + used2 + " parcel" + (used2 === 1 ? " loses its" : "s lose their") + " color (notes are kept)." : ""))) return;
-          Object.keys(cur.parcels).forEach(function(pk){ var p = cur.parcels[pk]; if(p.status === lg.id){ setStatus(p, null); prune(pk); } });
+          if(!confirm("Delete the color “" + lg.label + "”?" + (used2 ? " " + plural(used2, "parcel") + " go back to white (notes are kept)." : ""))) return;
+          Object.keys(cur.parcels).forEach(function(pk){ var p = cur.parcels[pk]; if(p.status === lg.id) setStatus(p, null); });
           cur.legend = cur.legend.filter(function(x){ return x.id !== lg.id; });
           if(brush === lg.id) brush = "notes";
+          save(cur); drawAll(); renderPanel(); refreshCard(); updateHint();
+        }
+        else if(k === "addlabel" && cur){
+          var nl = {id: uid(), code: "NEW", meaning: ""};
+          cur.labels.push(nl); save(cur); brush = "lab:" + nl.id; renderPanel(); updateHint(); refreshCard();
+          var ci = el.querySelector('[data-labcode="' + nl.id + '"]'); if(ci){ ci.focus(); ci.select(); }
+        }
+        else if(k === "dellabel" && cur){
+          var lab = labelById(b.dataset.id), usedL = counts()._labels[b.dataset.id] || 0;
+          if(!lab) return;
+          if(!confirm("Delete the label “" + lab.code + "”?" + (usedL ? " It comes off " + plural(usedL, "parcel") + "." : ""))) return;
+          Object.keys(cur.parcels).forEach(function(pk){ setLabel(cur.parcels[pk], lab.id, false); });
+          cur.labels = cur.labels.filter(function(x){ return x.id !== lab.id; });
+          if(brush === "lab:" + lab.id) brush = "notes";
           save(cur); drawAll(); renderPanel(); refreshCard(); updateHint();
         }
         else if(k === "export") exportBackup();
         else if(k === "import") document.getElementById("trkFile").click();
         return;
       }
+      var so = e.target.closest("[data-open]");
+      if(so){ brush = "notes"; selectSet(so.dataset.open, true); return; }
       var br = e.target.closest("[data-brush]");
       if(br && !e.target.closest("input")) setBrush(br.dataset.brush);
     });
-    // Clicking into a label / color box also picks that color as the brush.
+    // Clicking into a color / label box also picks it as the brush.
     el.addEventListener("focusin", function(e){
-      var id = e.target.dataset && (e.target.dataset.label || e.target.dataset.color);
+      var d = e.target.dataset || {}, id = d.label || d.color || (d.labcode && "lab:" + d.labcode) || (d.labmean && "lab:" + d.labmean);
       if(id && brush !== id){ brush = id; el.querySelectorAll(".trk-brush").forEach(function(x){ x.classList.toggle("on", x.dataset.brush === id); }); updateHint(); }
     });
     el.addEventListener("input", function(e){
@@ -387,20 +555,29 @@
     });
     el.addEventListener("change", function(e){
       var t = e.target; if(!cur) return;
-      if(t.id === "trkSet"){ if(t.value === "__new") createSet(); else selectSet(t.value); return; }
+      var clean = function(v, max){ return v.replace(/\s+/g, " ").trim().slice(0, max); };
       if(t.dataset.label){
         var l = legendById(t.dataset.label);
-        if(l){ l.label = t.value.replace(/\s+/g, " ").trim().slice(0, 40) || l.label; save(cur); renderPanel(); refreshCard(); updateHint(); }
+        if(l){ l.label = clean(t.value, 40) || l.label; t.value = l.label; save(cur); refreshCard(); updateHint(); }
+      }
+      // Label edits don't re-render the panel, so Tab moves on from the code to the meaning box.
+      if(t.dataset.labcode){
+        var lc = labelById(t.dataset.labcode);
+        if(lc){ lc.code = clean(t.value, 8) || lc.code; t.value = lc.code; save(cur); drawAll(); refreshCard(); updateHint(); }
+      }
+      if(t.dataset.labmean){
+        var lm = labelById(t.dataset.labmean);
+        if(lm){ lm.meaning = clean(t.value, 80); save(cur); refreshCard(); }
       }
     });
-    el.addEventListener("keydown", function(e){ if(e.key === "Enter" && e.target.dataset && e.target.dataset.label) e.target.blur(); });
+    el.addEventListener("keydown", function(e){ var d = e.target.dataset || {}; if(e.key === "Enter" && (d.label || d.labcode || d.labmean)) e.target.blur(); });
     document.getElementById("trkFile").addEventListener("change", function(){ var f = this.files && this.files[0]; this.value = ""; if(f) importBackup(f); });
   })();
 
   // ---------- Backup file ----------
   function exportBackup(){
     flush();
-    var data = {app: "MTMatrix", kind: "parcel-tracking-backup", version: 1, exported: nowIso(), sets: sets};
+    var data = {app: "MTMatrix", kind: "parcel-tracking-backup", version: 2, exported: nowIso(), sets: sets};
     var blob = new Blob([JSON.stringify(data, null, 1)], {type: "application/json"});
     var a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
@@ -410,7 +587,7 @@
     setTimeout(function(){ URL.revokeObjectURL(a.href); }, 2000);
     try{ localStorage.setItem("mtmatrix.trackBackup", nowIso()); }catch(e){}
     renderPanel();
-    toast("Backup saved: " + sets.length + " tracking set" + (sets.length === 1 ? "" : "s"));
+    toast("Backup saved: " + plural(sets.length, "tracking set"));
   }
   function validSet(s){ return s && typeof s.id === "string" && typeof s.name === "string" && Array.isArray(s.legend) && s.parcels && typeof s.parcels === "object"; }
   function importBackup(file){
@@ -419,20 +596,18 @@
       var data;
       try{ data = JSON.parse(reader.result); }catch(e){ toast("That file isn't a tracking backup"); return; }
       if(!data || data.kind !== "parcel-tracking-backup" || !Array.isArray(data.sets)){ toast("That file isn't an MTMatrix tracking backup"); return; }
-      var incoming = data.sets.filter(validSet), added = 0, replaced = 0, firstId = null;
+      var incoming = data.sets.filter(validSet).map(normSet), added = 0, replaced = 0, firstId = null;
       incoming.forEach(function(s){
         var have = setById(s.id);
         if(have){
-          if(!confirm("Your browser already has the set “" + have.name + "”. Replace it with the copy from the backup (" + Object.keys(s.parcels).length + " parcels)?")) return;
+          if(!confirm("Your browser already has the set “" + have.name + "”. Replace it with the copy from the backup (" + plural(Object.keys(s.parcels).length, "parcel") + ")?")) return;
           sets[sets.indexOf(have)] = s; replaced++;
         } else { sets.push(s); added++; }
         dirty[s.id] = s; if(!firstId) firstId = s.id;
       });
-      // Drop an untouched empty starter set once real data arrives.
-      sets = sets.filter(function(s){ var empty = !Object.keys(s.parcels).length && s.name === "My tracking"; if(empty && (added || replaced) && s.id !== firstId){ if(storageOk) dbDelete(s.id).catch(function(){}); return false; } return true; });
       flush();
-      if(firstId) selectSet(firstId);
-      toast(added || replaced ? ("Imported " + (added + replaced) + " set" + (added + replaced === 1 ? "" : "s") + (replaced ? " (" + replaced + " replaced)" : "")) : "Nothing imported");
+      if(firstId) selectSet(firstId, true);
+      toast(added || replaced ? ("Imported " + plural(added + replaced, "set") + (replaced ? " (" + replaced + " replaced)" : "")) : "Nothing imported");
     };
     reader.readAsText(file);
   }
@@ -440,9 +615,11 @@
   // ---------- Open / close tracking mode ----------
   function updateHint(){
     if(!open) return;
-    var l = legendById(brush), z = map.getZoom() < C.MINZOOM;
-    var msg = brush === "notes" ? "Tracking · click a parcel to open its notes"
-      : brush === "erase" ? "Tracking · click parcels (or Box / Polygon) to clear their color"
+    var z = map.getZoom() < C.MINZOOM, l = legendById(brush), lab = brushLabel();
+    var msg = !cur ? "Tracking · open a set, or select parcels and make a new one"
+      : brush === "notes" ? "Tracking · click a parcel to open its notes"
+      : brush === "erase" ? "Tracking · click parcels (or Box / Polygon) to set them back to white"
+      : lab ? "Tracking · click parcels (or Box / Polygon) to add or remove “" + lab.code + "” · right-click for notes"
       : "Tracking · click parcels (or Box / Polygon) to paint them “" + (l ? l.label : "") + "” · right-click for notes";
     C.setHint(msg + (z ? " · zoom in to load parcels" : ""));
   }
@@ -451,9 +628,9 @@
     open = !!on;
     try{ localStorage.setItem("mtmatrix.trackOpen", open ? "1" : ""); }catch(e){}
     document.getElementById("trackBtn").classList.toggle("primary", open);
-    if(open) shapeLayer.addTo(map);
+    if(open){ shapeLayer.addTo(map); selectSet(null); }    // always start at the list of sets
     else { map.removeLayer(shapeLayer); closeCard(); flush(); C.setHint("Click, box, or draw a polygon to add parcels"); }
-    dotVisibility(); renderPanel(); updateHint();
+    layerVisibility(); renderPanel(); updateHint();
   }
   document.getElementById("trackBtn").addEventListener("click", function(){ setOpen(!open); });
   document.addEventListener("keydown", function(e){ if(e.key === "Escape" && cardKey && !document.querySelector(".modal:not([hidden]):not(.floating)")) closeCard(); });
@@ -468,6 +645,12 @@
       if(!open) return;
       shapeLayer.eachLayer(function(l){ if(l.bringToFront) l.bringToFront(); });
       updateHint();
+    },
+    // The selected parcels changed: refresh the "N selected parcels" offer (not while someone is typing in the panel).
+    selectionChanged: function(){
+      if(!open) return;
+      var el = document.getElementById("trkPanel");
+      if(selNotIn(cur).length !== shownSel && !el.contains(document.activeElement)) renderPanel();
     }
   };
 
@@ -475,10 +658,7 @@
   function start(list){
     // Clean out any entry saved without a parcel ID (early test builds could store one).
     (list || []).forEach(function(s){ if(s && s.parcels && s.parcels[""]){ delete s.parcels[""]; save(s); } });
-    sets = (list || []).filter(validSet).sort(function(a, b){ return String(a.created).localeCompare(String(b.created)); });
-    if(!sets.length){ var s = newSet("My tracking"); sets.push(s); save(s); }
-    var want = null; try{ want = localStorage.getItem("mtmatrix.trackSet"); }catch(e){}
-    selectSet(want);
+    sets = (list || []).filter(validSet).map(normSet).sort(function(a, b){ return String(a.created).localeCompare(String(b.created)); });
     var was = null; try{ was = localStorage.getItem("mtmatrix.trackOpen"); }catch(e){}
     if(was) setOpen(true);
   }
