@@ -232,6 +232,10 @@
   .loc:focus-visible{outline:none;box-shadow:0 0 0 2px var(--amber-400)}
   tr.rowfocus .loc{color:var(--amber-400)}
   .leaflet-overlay-pane path.mt-focus{filter:drop-shadow(0 0 5px rgba(230,172,94,.95))}
+  /* Address numbers on the parcels (zoomed in), like the county's parcel viewer. */
+  .mt-addr-ic{background:none;border:none}
+  .mt-addr-ic span{position:absolute;transform:translate(-50%,-50%);white-space:nowrap;color:#fff;font:700 11px var(--font-core);letter-spacing:.02em;
+    text-shadow:0 0 2px #03060c,0 0 3px #03060c,0 0 4px #03060c;pointer-events:none}
   /* Change detection (red = doesn't match the rest; separate from cyan bookmark and amber map highlight). */
   .mtable th .dwrap{margin:0 0 6px}
   .dpill{display:inline-flex;align-items:center;gap:4px;font:600 9.5px var(--font-mono);letter-spacing:.04em;text-transform:uppercase;white-space:nowrap;padding:2px 8px;border-radius:999px;cursor:pointer;
@@ -598,6 +602,57 @@
   }).addTo(map);
   function restyle(){ parcelLayer.setStyle(parcelStyle); drawListed(); }
 
+  // ---- Address numbers on the parcels ----
+  // Zoomed in (ADDRZOOM+), each loaded parcel shows just its house number ("1946" from "1946 AVENUE C").
+  var ADDRZOOM = 18;
+  var addrLayer = L.layerGroup();
+  function houseNumber(addr){
+    var m = /^\s*(\d+[A-Z]?(?:\s*-\s*\d+[A-Z]?)?(?:\s+1\/2)?)(?=\s|$)/i.exec(addr||"");
+    return m ? m[1].replace(/\s*-\s*/,"-") : "";
+  }
+  // A point that is always inside the parcel (a bounds center can miss an L-shaped lot): take the outline's
+  // biggest ring, run a horizontal line through its middle, and use the middle of the widest stretch inside.
+  function labelPoint(geom){
+    var polys = geom && geom.type==="Polygon" ? [geom.coordinates] : geom && geom.type==="MultiPolygon" ? geom.coordinates : [];
+    var best=null, bestA=0;
+    polys.forEach(function(poly){
+      var r=poly[0]||[], a=0;
+      for(var i=0,j=r.length-1;i<r.length;j=i++) a+=(r[j][0]*r[i][1]-r[i][0]*r[j][1]);
+      if(Math.abs(a)>bestA){ bestA=Math.abs(a); best=poly; }
+    });
+    if(!best) return null;
+    var ring=best[0], minY=Infinity, maxY=-Infinity;
+    ring.forEach(function(p){ if(p[1]<minY) minY=p[1]; if(p[1]>maxY) maxY=p[1]; });
+    var y=(minY+maxY)/2, xs=[];
+    best.forEach(function(r){   // holes too, so the label lands on the lot itself
+      for(var i=0,j=r.length-1;i<r.length;j=i++){
+        var a=r[j], b=r[i];
+        if((a[1]>y)!==(b[1]>y)) xs.push(a[0]+(y-a[1])*(b[0]-a[0])/(b[1]-a[1]));
+      }
+    });
+    xs.sort(function(a,b){ return a-b; });
+    var bx=null, bw=-1;
+    for(var k=0;k+1<xs.length;k+=2){ if(xs[k+1]-xs[k]>bw){ bw=xs[k+1]-xs[k]; bx=(xs[k]+xs[k+1])/2; } }
+    return bx==null ? null : L.latLng(y,bx);
+  }
+  function drawAddrLabels(){
+    addrLayer.clearLayers();
+    parcelLayer.eachLayer(function(l){
+      var f=l.feature, num=f && houseNumber(f.properties.ADDRESS);
+      if(!num) return;
+      var c=labelPoint(f.geometry);
+      if(c) L.marker(c,{interactive:false,keyboard:false,
+        icon:L.divIcon({className:"mt-addr-ic",html:"<span>"+esc(num)+"</span>",iconSize:null})}).addTo(addrLayer);
+    });
+    addrVisibility();
+  }
+  function addrVisibility(){
+    var show=map.getZoom()>=ADDRZOOM;
+    if(show && !map.hasLayer(addrLayer)) addrLayer.addTo(map);
+    else if(!show && map.hasLayer(addrLayer)) map.removeLayer(addrLayer);
+  }
+  map.on("zoomend", addrVisibility);
+
   // Listed parcels drawn on their own (non-clickable) layer while zoomed OUT, so the results of a
   // county-wide owner search glow on the map even before the clickable parcels load (zoom 16+).
   var LISTED_STYLE={color:"#6ae6f7",weight:2,opacity:1,fillColor:"#22c2e0",fillOpacity:0.25,interactive:false};
@@ -655,7 +710,7 @@
   var loadTimer=null;
   function scheduleLoad(){ clearTimeout(loadTimer); loadTimer=setTimeout(loadParcelsInView,350); }
   async function loadParcelsInView(){
-    if(map.getZoom() < MINZOOM){ parcelLayer.clearLayers(); setHint("Zoom in to load clickable parcels"); if(window.MTTrack) MTTrack.afterParcelsLoad(); return; }
+    if(map.getZoom() < MINZOOM){ parcelLayer.clearLayers(); addrLayer.clearLayers(); setHint("Zoom in to load clickable parcels"); if(window.MTTrack) MTTrack.afterParcelsLoad(); return; }
     var b=map.getBounds();
     var bbox=[b.getWest(),b.getSouth(),b.getEast(),b.getNorth()].join(",");
     setHint("Loading parcels…");
@@ -666,6 +721,7 @@
       parcelLayer.clearLayers();
       parcelLayer.addData(fc);
       restyle();
+      drawAddrLabels();
       focusLayer.eachLayer(function(l){ if(l.bringToFront) l.bringToFront(); });   // keep the amber highlight above freshly loaded parcels
       var n=(fc.features||[]).length;
       setHint(n+" parcel"+(n===1?"":"s")+" in view"+(fc.exceededTransferLimit?" (zoom in for all)":"")+" · click to add or find in table · right-click to remove");
@@ -1954,7 +2010,7 @@
 
   // What public/tracking.js (parcel tracking) needs from this page.
   window.MTCore={
-    map:map, parcelLayer:parcelLayer, MINZOOM:MINZOOM,
+    map:map, parcelLayer:parcelLayer, MINZOOM:MINZOOM, labelPoint:labelPoint,
     esc:esc, norm:norm, showToast:showToast, setHint:setHint,
     rows:function(){ return rows; },
     drawing:function(){ return tool!=="none"; },

@@ -179,7 +179,8 @@
       var l = legendById(p.status), c = gj.getBounds().getCenter();
       L.circleMarker(c, {radius: 5, color: "#03060c", weight: 1.5, fillColor: l ? l.color : BASE, fillOpacity: .95, interactive: false}).addTo(dotLayer);
       var txt = labelText(p);
-      if(txt) L.marker(c, {interactive: false, keyboard: false,
+      // Codes sit just under the address number (same anchor point, see .trk-lab-ic in tracking.css).
+      if(txt) L.marker((C.labelPoint && C.labelPoint(p.shape)) || c, {interactive: false, keyboard: false,
         icon: L.divIcon({className: "trk-lab-ic", html: "<span>" + esc(txt) + "</span>", iconSize: null})}).addTo(markLayer);
       var corner = p.notes.length ? cornerOf(p.shape) : null;
       if(corner) L.marker(corner, {interactive: false, keyboard: false,

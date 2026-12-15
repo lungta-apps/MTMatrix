@@ -84,9 +84,9 @@
 .trk-chip:hover{border-color:var(--line-node);color:var(--text-body)}
 .trk-chip.on{border-color:var(--cyan-400);background:rgba(34,194,224,.18);color:#fff}
 
-/* On the map: label codes centered on the parcel, and a small dot in a corner when the parcel has notes. */
+/* On the map: label codes just below the parcel's address number, and a small dot in a corner when the parcel has notes. */
 .trk-lab-ic{background:none;border:none}
-.trk-lab-ic span{position:absolute;transform:translate(-50%,-50%);white-space:nowrap;padding:1px 5px;border-radius:4px;
+.trk-lab-ic span{position:absolute;transform:translate(-50%,8px);white-space:nowrap;padding:1px 5px;border-radius:4px;
   background:rgba(3,6,12,.82);border:1px solid rgba(255,255,255,.4);color:#fff;font:700 10.5px var(--font-mono);letter-spacing:.04em;pointer-events:none}
 .trk-note-ic{border-radius:50%;background:#f2a33a;border:1.5px solid #03060c;box-shadow:0 0 0 1px rgba(255,255,255,.6);pointer-events:none}
 
