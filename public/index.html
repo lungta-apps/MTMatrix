@@ -128,6 +128,8 @@
   .addr small{display:block;color:var(--text-muted);font-weight:400;font-size:11px;margin-top:2px}
   .addr small.av{font-family:var(--font-mono);color:var(--text-body);font-size:10.5px;margin-top:4px}
   .addr small.av span{display:block;white-space:nowrap;line-height:1.5}
+  .addr small.lv{display:inline-block;margin-top:5px;padding:1px 6px;border-radius:5px;background:rgba(242,163,58,.14);border:1px solid rgba(242,163,58,.4);
+    color:#f6c27a;font:600 10.5px var(--font-mono);white-space:nowrap}
   .geo{font-family:var(--font-mono);font-size:12px;color:var(--cyan-200);letter-spacing:.01em;white-space:nowrap}
   .chip{display:inline-flex;align-items:center;gap:6px;font-size:10px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;padding:3px 9px;border-radius:var(--radius-pill);border:1px solid;white-space:nowrap}
   .chip.res{color:var(--cyan-200);border-color:var(--line-node);background:rgba(34,194,224,.08)}
@@ -1057,7 +1059,7 @@
       var typeTxt=activeTab==="land" ? (r.property.landType||r.property.propertyType) : r.property.propertyType;
       var body=activeTab==="land" ? landHtml(r) : activeTab==="owner" ? ownerHtml(r) : featuresHtml(r.features);
       html+='<tr data-g="'+esc(g)+'"'+(focusG===g?' class="rowfocus"':'')+'>'
-        +'<td class="addr">'+esc(r.property.address)+'<small>'+esc(r.property.cityStateZip)+'</small>'+apprLine(r)+'</td>'
+        +'<td class="addr">'+esc(r.property.address)+'<small>'+esc(r.property.cityStateZip)+'</small>'+lvLine(g)+apprLine(r)+'</td>'
         +'<td class="geo">'+locBtn(g)+esc(r.property.geocode)+'</td>'
         +'<td><span class="chip '+typeCls(typeTxt)+(activeTab==="land"?' wrap':'')+'">'+esc(typeTxt)+'</span></td>'
         +'<td>'+body+'</td>'
@@ -1208,14 +1210,16 @@
   });
 
   // ---------- Area-select tools: box (drag) + polygon (click points) ----------
-  // opts.cap = most parcels to load at once (default 50); opts.fit = zoom the map to them afterwards.
+  // opts.cap = most parcels to load at once (default 50); opts.fit = zoom the map to them afterwards;
+  // opts.quiet = no "already in the list" / "Added" toasts (parcel tracking loads a set's parcels this way).
+  // Resolves to the geocodes that were added.
   async function addMany(pids,opts){
     opts=opts||{};
     var fresh=pids.filter(function(p){ return p && !rows.some(function(r){return norm(r.property.geocode)===norm(p);}); });
-    if(!fresh.length){ showToast("Those parcels are already in the list"); if(opts.fit) fitToListed(pids); return; }
+    if(!fresh.length){ if(!opts.quiet) showToast("Those parcels are already in the list"); if(opts.fit) fitToListed(pids); return []; }
     var CAP=opts.cap||50;
-    if(fresh.length>CAP){ showToast("Selected "+fresh.length+" — loading the first "+CAP); fresh=fresh.slice(0,CAP); }
-    var taxYear=$("taxyear").value, added=0, i=0;
+    if(fresh.length>CAP){ showToast((opts.quiet?"":"Selected "+fresh.length+" — ")+"loading the first "+CAP+(opts.quiet?" of "+fresh.length+" into Properties":"")); fresh=fresh.slice(0,CAP); }
+    var taxYear=$("taxyear").value, added=0, i=0, got=[];
     setHint("Loading "+fresh.length+" parcels…");
     async function worker(){
       while(i<fresh.length){
@@ -1223,15 +1227,24 @@
         try{
           var res=await fetch("/api/slice?geocode="+encodeURIComponent(pid)+"&taxYear="+encodeURIComponent(taxYear));
           var data=await res.json();
-          if(res.ok){ rows.unshift(data); added++; }
+          // (checked again: the same parcel may have been added some other way while this one was loading)
+          if(res.ok && !rows.some(function(r){ return norm(r.property.geocode)===norm(pid); })){ rows.unshift(data); added++; got.push(pid); }
         }catch(e){}
       }
     }
     await Promise.all(Array.from({length:Math.min(8,fresh.length)},worker));
     render(); restyle();
-    showToast("Added "+added+" propert"+(added===1?"y":"ies"));
+    if(!opts.quiet) showToast("Added "+added+" propert"+(added===1?"y":"ies"));
     setHint("Click, box, or draw a polygon to add parcels");
     if(opts.fit){ await drawListed(); fitToListed(pids); }
+    return got;
+  }
+  // Take several parcels out of the list at once, without a toast (parcel tracking: closing a set).
+  function removeMany(pids){
+    var drop={}; pids.forEach(function(p){ drop[norm(p)]=true; });
+    var n=rows.length;
+    rows=rows.filter(function(r){ return !drop[norm(r.property.geocode)]; });
+    if(rows.length!==n){ if(focusG && drop[focusG]) clearFocus(); render(); restyle(); }
   }
 
   // ---------- Owner search (primary owner, exact name, one county) ----------
@@ -1443,6 +1456,14 @@
   function apprVal(r,y){
     var a=(r.appraisals||[]).filter(function(x){ return x.year===y; })[0];
     return (a && typeof a.total==="number") ? a.total : null;
+  }
+  // Parcel tracking's LV date (last visited) for a listed parcel, if it has one (see MTTrack.lvOf in tracking.js).
+  function lvLine(g){
+    var lv=window.MTTrack && MTTrack.lvOf(g);
+    if(!lv) return "";
+    var p=lv.ymd.split("-"), d=new Date(+p[0],+p[1]-1,+p[2]);   // local date: no time-zone shift
+    var txt=isNaN(d) ? lv.ymd : d.toLocaleDateString("en-US",{month:"short",day:"numeric",year:"numeric"});
+    return '<small class="lv" title="Last visited (LV date) in the tracking set “'+esc(lv.set)+'”">LV '+esc(txt)+'</small>';
   }
   function apprLine(r){
     var a=(r.appraisals||[]).filter(function(x){ return typeof x.total==="number"; });
@@ -2013,6 +2034,8 @@
     map:map, parcelLayer:parcelLayer, MINZOOM:MINZOOM, labelPoint:labelPoint,
     esc:esc, norm:norm, showToast:showToast, setHint:setHint,
     rows:function(){ return rows; },
+    addMany:addMany, removeMany:removeMany,
+    refreshList:function(){ render(); },
     drawing:function(){ return tool!=="none"; },
     loadedFeature:function(k){ var fc=loadedShape(k); return fc ? fc.features[0] : null; },
     shapeOf:function(geocode){ return loadedShape(norm(geocode)) || getShape(geocode); }

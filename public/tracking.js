@@ -102,6 +102,38 @@
     if(!brushValid()) brush = "notes";
     closeCard(); drawAll(); renderPanel(); updateHint();
     fillShapes().then(function(){ if(zoom) zoomToSet(); });
+    syncRows(); C.refreshList();   // LV dates in the sidebar come from the open set
+  }
+  // LV date for the Properties sidebar: from the open set; with no set open, the most recent one in any set.
+  function lvOf(k){
+    var best = null;
+    (open && cur ? [cur] : sets).forEach(function(s){
+      var p = s.parcels[k];
+      if(p && p.lv && (!best || p.lv > best.ymd)) best = {ymd: p.lv, set: s.name};
+    });
+    return best;
+  }
+
+  // While a set is open its parcels are in the Properties list (features, owner, land — same as selecting them),
+  // so the sidebar shows what you're tracking. Parcels this loads are taken out again when the set is closed or
+  // another set is opened; parcels the user had selected themselves are left alone.
+  var autoRows = [], rowsToken = 0;
+  function syncRows(){
+    var token = ++rowsToken, want = {};
+    if(open && cur) Object.keys(cur.parcels).forEach(function(k){ want[k] = true; });
+    var drop = autoRows.filter(function(g){ return !want[norm(g)]; });
+    autoRows = autoRows.filter(function(g){ return want[norm(g)]; });
+    if(drop.length) C.removeMany(drop);
+    if(!open || !cur) return;
+    var have = {};
+    selRows().forEach(function(r){ have[norm(r.property.geocode)] = true; });
+    var missing = Object.keys(cur.parcels).filter(function(k){ return !have[k]; }).map(function(k){ return cur.parcels[k].geocode; });
+    if(!missing.length) return;
+    C.addMany(missing, {quiet: true}).then(function(got){
+      autoRows = autoRows.concat(got || []);
+      if(token !== rowsToken) syncRows();   // another set was opened (or tracking closed) while loading: tidy up
+      else updateHint();
+    });
   }
 
   // ---------- Selected parcels (the Properties list) ----------
@@ -161,7 +193,8 @@
     return best ? L.latLng(best[1], best[0]) : null;
   }
   function labelText(p){
-    return p.labels.map(labelById).filter(Boolean).map(function(l){ return l.code; }).join(" · ");
+    // In the order of the set's Labels list (which the user can rearrange), not the order they were applied.
+    return cur.labels.filter(function(l){ return p.labels.indexOf(l.id) >= 0; }).map(function(l){ return l.code; }).join(" · ");
   }
   function drawAll(){
     shapeLayer.clearLayers(); dotLayer.clearLayers(); markLayer.clearLayers();
@@ -301,6 +334,20 @@
     if(was) drawAll();
   }
   function refreshCard(){ if(cardKey) renderCard(); }
+  function todayYmd(){
+    var d = new Date();
+    return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+  }
+  function setLv(p, ymd){
+    ymd = /^\d{4}-\d{2}-\d{2}$/.test(ymd || "") ? ymd : "";
+    if((p.lv || "") === ymd) return;
+    if(ymd) p.lv = ymd; else delete p.lv;
+    save(cur); C.refreshList();   // the Properties sidebar shows the LV date too
+    // Update the card in place (re-drawing it would interrupt someone typing a date).
+    var inp = document.getElementById("trkLv"), clr = document.querySelector('#trkCard [data-k="lvclear"]');
+    if(inp && inp.value !== ymd) inp.value = ymd;
+    if(clr) clr.hidden = !ymd;
+  }
   function renderCard(){
     var el = document.getElementById("trkCard");
     if(!cardKey || !cur){ el.hidden = true; return; }
@@ -323,6 +370,12 @@
       + '<select id="trkStatus"><option value="">White (no color yet)</option>'
       + cur.legend.map(function(l){ return '<option value="' + esc(l.id) + '"' + (l.id === status ? " selected" : "") + '>' + esc(l.label) + '</option>'; }).join("")
       + '</select></div>';
+    // LV date = the last day someone visited the property. Kept as a plain "YYYY-MM-DD" (no time zone surprises).
+    h += '<label class="trk-lbl" for="trkLv">LV date · last visited</label><div class="trk-status-row">'
+      + '<input type="date" id="trkLv" class="trk-date" value="' + esc(p.lv || "") + '" max="' + todayYmd() + '">'
+      + '<button class="trk-link" data-k="lvtoday" title="Set the LV date to today">Today</button>'
+      + '<button class="trk-link danger" data-k="lvclear" title="Clear the LV date"' + (p.lv ? '' : ' hidden') + '>Clear</button>'
+      + '</div>';
     h += '<div class="trk-lbl">Labels</div>';
     if(cur.labels.length){
       h += '<div class="trk-chips">' + cur.labels.map(function(l){
@@ -377,6 +430,8 @@
         refresh(cur.parcels[cardKey], f);
         save(cur); drawAll(); renderPanel(); renderCard(); fillShapes();
       }
+      else if(k === "lvtoday" && p) setLv(p, todayYmd());
+      else if(k === "lvclear" && p) setLv(p, "");
       else if(k === "toglab" && p){
         setLabel(p, b.dataset.id, p.labels.indexOf(b.dataset.id) < 0);
         save(cur); drawAll(); renderPanel(); renderCard();
@@ -388,13 +443,14 @@
       }
       else if(k === "untrack" && p){
         if((p.notes.length || p.history.length) && !confirm("Remove this parcel from “" + cur.name + "”? Its notes and history will be deleted.")) return;
-        delete cur.parcels[cardKey]; save(cur); drawAll(); renderPanel(); renderCard();
+        delete cur.parcels[cardKey]; save(cur); drawAll(); renderPanel(); renderCard(); C.refreshList();
       }
     });
     el.addEventListener("change", function(e){
-      if(e.target.id !== "trkStatus" || !cur) return;
-      var p = cur.parcels[cardKey];
+      var p = cur && cur.parcels[cardKey];
       if(!p) return;
+      if(e.target.id === "trkLv"){ setLv(p, e.target.value); return; }
+      if(e.target.id !== "trkStatus") return;
       setStatus(p, e.target.value || null); save(cur); drawAll(); renderPanel(); renderCard();
     });
     el.addEventListener("keydown", function(e){
@@ -411,6 +467,13 @@
     });
     c._total = total; c._labels = lc; return c;
   }
+  // ▲▼ to reorder a color ("color") or a label ("label"); i = its place in the list of n.
+  function moveBtns(kind, id, name, i, n){
+    return '<span class="trk-move">'
+      + '<button class="trk-mv" data-k="' + kind + 'up" data-id="' + esc(id) + '"' + (i ? '' : ' disabled') + ' title="Move up" aria-label="Move ' + esc(name) + ' up">▲</button>'
+      + '<button class="trk-mv" data-k="' + kind + 'down" data-id="' + esc(id) + '"' + (i === n - 1 ? ' disabled' : '') + ' title="Move down" aria-label="Move ' + esc(name) + ' down">▼</button>'
+      + '</span>';
+  }
   function lastBackup(){ try{ return localStorage.getItem("mtmatrix.trackBackup"); }catch(e){ return null; } }
   var shownSel = -1;   // how many selected parcels the panel last offered to add (to re-render only on a change)
   function renderPanel(){
@@ -419,10 +482,12 @@
     var c = counts(), h = "", fresh = selNotIn(cur);
     shownSel = fresh.length;
     var closeBtn = '<button class="trk-x" data-k="close" title="Close tracking" aria-label="Close tracking">&times;</button>';
+    // The header is the drag handle (see movePanel below).
+    var headOpen = '<div class="trk-head" title="Drag to move · double-click to put it back"><span class="trk-grip" aria-hidden="true">⠿</span>';
     if(!cur){
       // List of sets + New set. Nothing is open, so map clicks select parcels as usual.
       var nSel = selRows().length;
-      h += '<div class="trk-head"><span class="trk-title">Tracking sets</span><span class="trk-grow"></span>' + closeBtn + '</div>';
+      h += headOpen + '<span class="trk-title">Tracking sets</span><span class="trk-grow"></span>' + closeBtn + '</div>';
       if(sets.length){
         h += '<div class="trk-sets">' + sets.map(function(s){
           var n = Object.keys(s.parcels).length;
@@ -432,7 +497,7 @@
       h += '<div class="trk-row"><button class="btn primary trk-small" data-k="newfromsel">+ New set' + (nSel ? ' from ' + plural(nSel, "selected parcel") : '') + '</button></div>';
       if(!nSel) h += '<div class="trk-muted trk-tip">Select parcels on the map first (click them, or use Box or Polygon).</div>';
     } else {
-      h += '<div class="trk-head"><button class="trk-link trk-back" data-k="back" title="Back to all sets">‹ Sets</button>'
+      h += headOpen + '<button class="trk-link trk-back" data-k="back" title="Back to all sets">‹ Sets</button>'
         + '<span class="trk-setname" title="' + esc(cur.name) + '">' + esc(cur.name) + '</span>' + closeBtn + '</div>';
       h += '<div class="trk-row trk-tools">'
         + '<button class="trk-link" data-k="rename">Rename</button><button class="trk-link" data-k="zoom">Zoom to set</button>'
@@ -440,28 +505,30 @@
         + '<span class="trk-muted trk-count">' + plural(c._total, "parcel") + '</span></div>';
       h += '<div class="trk-lbl">Colors · click one, then click parcels</div><div class="trk-brushes">';
       h += '<button class="trk-brush' + (brush === "notes" ? " on" : "") + '" data-brush="notes"><span class="trk-ico">✎</span><span class="trk-bl">Notes — click a parcel to open it</span></button>';
-      cur.legend.forEach(function(l){
+      cur.legend.forEach(function(l, i){
         h += '<div class="trk-brush' + (brush === l.id ? " on" : "") + '" data-brush="' + esc(l.id) + '">'
           + '<input type="color" class="trk-color" data-color="' + esc(l.id) + '" value="' + esc(l.color) + '" title="Change color">'
           + '<input class="trk-label" data-label="' + esc(l.id) + '" value="' + esc(l.label) + '" maxlength="40" title="What this color means">'
           + '<span class="trk-n">' + (c[l.id] || 0) + '</span>'
+          + moveBtns("color", l.id, l.label, i, cur.legend.length)
           + '<button class="trk-x small" data-k="delcolor" data-id="' + esc(l.id) + '" title="Delete this color" aria-label="Delete color">&times;</button></div>';
       });
       h += '<button class="trk-brush' + (brush === "erase" ? " on" : "") + '" data-brush="erase"><span class="trk-ico">⌫</span><span class="trk-bl">Eraser — back to white</span></button>';
       h += '</div><div class="trk-row"><button class="trk-link" data-k="addcolor">+ Add color</button></div>';
       h += '<div class="trk-lbl">Labels</div><div class="trk-brushes">';
-      cur.labels.forEach(function(l){
+      cur.labels.forEach(function(l, i){
         h += '<div class="trk-brush' + (brush === "lab:" + l.id ? " on" : "") + '" data-brush="lab:' + esc(l.id) + '">'
           + '<input class="trk-code" data-labcode="' + esc(l.id) + '" value="' + esc(l.code) + '" maxlength="8" title="Label shown on the map">'
           + '<input class="trk-label" data-labmean="' + esc(l.id) + '" value="' + esc(l.meaning || "") + '" maxlength="80" placeholder="What it means" title="What this label means">'
           + '<span class="trk-n">' + (c._labels[l.id] || 0) + '</span>'
+          + moveBtns("label", l.id, l.code, i, cur.labels.length)
           + '<button class="trk-x small" data-k="dellabel" data-id="' + esc(l.id) + '" title="Delete this label" aria-label="Delete label">&times;</button></div>';
       });
       h += '</div><div class="trk-row"><button class="trk-link" data-k="addlabel">+ Add label</button></div>';
       h += '<div class="trk-lbl">Parcels</div>';
       if(fresh.length) h += '<div class="trk-row"><button class="btn trk-small" data-k="addsel">Add ' + plural(fresh.length, "selected parcel") + ' to this set</button></div>';
       else h += '<div class="trk-muted trk-tip">To add parcels: go back to Sets, select them on the map, then open this set.</div>';
-      el.innerHTML = h; el.hidden = false;
+      el.innerHTML = h; el.hidden = false; placePanel();
       return;
     }
     var lb = lastBackup(), stale = !lb || (Date.now() - new Date(lb).getTime() > 14 * 864e5);
@@ -469,8 +536,51 @@
       + '<button class="btn trk-small" data-k="import">Import</button>'
       + '<div class="trk-backup' + (stale && c._total ? " stale" : "") + '">Saved in this browser · last backup: ' + (lb ? esc(fmtDate(lb)) : "never") + '</div></div>';
     if(!storageOk) h += '<div class="trk-warn">This browser can’t save data — changes will be lost when you close the page. Export a backup.</div>';
-    el.innerHTML = h; el.hidden = false;
+    el.innerHTML = h; el.hidden = false; placePanel();
   }
+
+  // ---------- Movable panel ----------
+  // Drag the panel by its header to get it out of the way; it stays inside the map and remembers where it was put
+  // (in this browser). Double-click the header to put it back in the top-right corner. Dragged low, it shrinks
+  // (scrolls) so at least the header stays on the map.
+  var POS_KEY = "mtmatrix.trackPanelPos", panelPos = null;
+  try{ panelPos = JSON.parse(localStorage.getItem(POS_KEY)); }catch(e){}
+  if(!panelPos || !isFinite(panelPos.x) || !isFinite(panelPos.y)) panelPos = null;
+  function placePanel(){
+    var el = document.getElementById("trkPanel"), wrap = el.parentNode;
+    if(el.hidden || !panelPos){ el.style.left = el.style.right = el.style.top = el.style.maxHeight = ""; return; }
+    var W = wrap.clientWidth, H = wrap.clientHeight, head = el.querySelector(".trk-head");
+    var keep = (head ? head.offsetHeight : 30) + 24;   // header + a little padding always stay on the map
+    var x = Math.max(0, Math.min(panelPos.x, W - el.offsetWidth));
+    var y = Math.max(0, Math.min(panelPos.y, H - keep));
+    el.style.left = x + "px"; el.style.right = "auto"; el.style.top = y + "px";
+    el.style.maxHeight = Math.max(keep, H - y - 12) + "px";
+  }
+  (function movePanel(){
+    var el = document.getElementById("trkPanel");
+    function onHandle(t){ return t.closest(".trk-head") && !t.closest("button,input,select,textarea,a"); }
+    el.addEventListener("pointerdown", function(e){
+      if(e.button !== 0 || !onHandle(e.target)) return;
+      e.preventDefault(); e.stopPropagation();
+      var sx = e.clientX, sy = e.clientY, ox = el.offsetLeft, oy = el.offsetTop;
+      el.setPointerCapture(e.pointerId); el.classList.add("dragging");
+      function move(ev){ panelPos = {x: ox + ev.clientX - sx, y: oy + ev.clientY - sy}; placePanel(); }
+      function up(){
+        el.removeEventListener("pointermove", move); el.removeEventListener("pointerup", up); el.removeEventListener("pointercancel", up);
+        el.classList.remove("dragging");
+        if(panelPos){ panelPos = {x: el.offsetLeft, y: el.offsetTop}; try{ localStorage.setItem(POS_KEY, JSON.stringify(panelPos)); }catch(err){} }
+      }
+      el.addEventListener("pointermove", move); el.addEventListener("pointerup", up); el.addEventListener("pointercancel", up);
+    });
+    el.addEventListener("dblclick", function(e){
+      if(!onHandle(e.target)) return;
+      panelPos = null; try{ localStorage.removeItem(POS_KEY); }catch(err){}
+      placePanel();
+    });
+    // Keep it on the map when the map gets smaller (window resize, or dragging the map | Properties divider).
+    if(window.ResizeObserver) new ResizeObserver(placePanel).observe(el.parentNode);
+    else window.addEventListener("resize", placePanel);
+  })();
   function setBrush(b){ brush = b; renderPanel(); updateHint(); }
   function promptName(msg, def){
     var n = prompt(msg, def || "");
@@ -521,6 +631,17 @@
           cur.legend = cur.legend.filter(function(x){ return x.id !== lg.id; });
           if(brush === lg.id) brush = "notes";
           save(cur); drawAll(); renderPanel(); refreshCard(); updateHint();
+        }
+        else if(/^(color|label)(up|down)$/.test(k) && cur){
+          // Reorder the colors or labels (the card's lists follow this order too).
+          var list = k.indexOf("color") === 0 ? cur.legend : cur.labels;
+          var from = list.findIndex(function(x){ return x.id === b.dataset.id; }), to = from + (/up$/.test(k) ? -1 : 1);
+          if(from < 0 || to < 0 || to >= list.length) return;
+          list.splice(to, 0, list.splice(from, 1)[0]);
+          save(cur); renderPanel(); refreshCard();
+          if(list === cur.labels) drawAll();   // label codes on the map follow the list order
+          var again = el.querySelector('[data-k="' + k + '"][data-id="' + b.dataset.id + '"]');   // keep focus for repeated keyboard moves
+          if(again && !again.disabled) again.focus();
         }
         else if(k === "addlabel" && cur){
           var nl = {id: uid(), code: "NEW", meaning: ""};
@@ -630,7 +751,7 @@
     try{ localStorage.setItem("mtmatrix.trackOpen", open ? "1" : ""); }catch(e){}
     document.getElementById("trackBtn").classList.toggle("primary", open);
     if(open){ shapeLayer.addTo(map); selectSet(null); }    // always start at the list of sets
-    else { map.removeLayer(shapeLayer); closeCard(); flush(); C.setHint("Click, box, or draw a polygon to add parcels"); }
+    else { map.removeLayer(shapeLayer); closeCard(); flush(); syncRows(); C.refreshList(); C.setHint("Click, box, or draw a polygon to add parcels"); }
     layerVisibility(); renderPanel(); updateHint();
   }
   document.getElementById("trackBtn").addEventListener("click", function(){ setOpen(!open); });
@@ -639,6 +760,7 @@
   // ---------- Hooks for index.html ----------
   window.MTTrack = {
     active: function(){ return open && !!cur; },
+    lvOf: function(g){ return lvOf(norm(g)); },
     parcelClick: parcelClick,
     parcelRightClick: function(feat){ openCard(feat); },
     paintMany: paintMany,
@@ -661,7 +783,7 @@
     (list || []).forEach(function(s){ if(s && s.parcels && s.parcels[""]){ delete s.parcels[""]; save(s); } });
     sets = (list || []).filter(validSet).map(normSet).sort(function(a, b){ return String(a.created).localeCompare(String(b.created)); });
     var was = null; try{ was = localStorage.getItem("mtmatrix.trackOpen"); }catch(e){}
-    if(was) setOpen(true);
+    if(was) setOpen(true); else C.refreshList();   // saved LV dates are loaded now
   }
   if(storageOk) dbAll().then(start, function(){ storageOk = false; start([]); });
   else start([]);

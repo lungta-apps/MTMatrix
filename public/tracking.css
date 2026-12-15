@@ -6,6 +6,12 @@
 .trk-card{top:12px;left:58px;width:300px;max-height:calc(100% - 64px);padding:12px 14px 14px}
 
 .trk-head{display:flex;align-items:center;gap:8px;margin-bottom:6px}
+/* The panel's header is its drag handle. */
+.trk-panel .trk-head{cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none}
+.trk-panel.dragging,.trk-panel.dragging .trk-head{cursor:grabbing}
+.trk-panel.dragging{box-shadow:var(--shadow-panel),0 0 0 1px var(--cyan-400)}
+.trk-grip{flex:none;margin:0 -2px 0 -4px;color:var(--text-muted);font-size:14px;line-height:1;letter-spacing:-1px}
+.trk-panel .trk-head:hover .trk-grip{color:var(--cyan-300)}
 .trk-title{font:600 10px var(--font-mono);letter-spacing:.14em;text-transform:uppercase;color:var(--cyan-300)}
 .trk-head select{flex:1 1 auto;min-width:0;padding:6px 28px 6px 10px;font-size:12.5px}
 .trk-x{flex:none;width:24px;height:24px;padding:0;border:0;border-radius:6px;background:transparent;color:var(--text-muted);font:500 18px/24px var(--font-core);cursor:pointer}
@@ -35,6 +41,10 @@
 .trk-label{flex:1 1 auto;min-width:0;background:transparent;border:1px solid transparent;border-radius:6px;padding:3px 6px;color:var(--text-primary);font:500 12.5px var(--font-core)}
 .trk-label:hover{border-color:var(--line-hairline)}
 .trk-label:focus{outline:none;border-color:var(--line-node);background:rgba(0,0,0,.25)}
+.trk-move{flex:none;display:flex;flex-direction:column;gap:1px}
+.trk-mv{width:18px;height:13px;padding:0;border:0;border-radius:3px;background:transparent;color:var(--text-body);font-size:9px;line-height:13px;cursor:pointer}
+.trk-mv:hover:not(:disabled){color:var(--text-primary);background:rgba(255,255,255,.12)}
+.trk-mv:disabled{opacity:.25;cursor:default}
 .trk-n{flex:none;min-width:20px;text-align:right;font:600 11px var(--font-mono);color:var(--text-muted)}
 
 .trk-foot{margin-top:12px;padding-top:10px;border-top:1px solid var(--line-hairline);display:flex;flex-wrap:wrap;gap:6px}
@@ -49,6 +59,10 @@
 .trk-geo{font-family:var(--font-mono);font-size:11px;color:var(--cyan-200);margin-top:2px}
 .trk-status-row{display:flex;align-items:center;gap:8px}
 .trk-status-row select{flex:1 1 auto;padding:7px 30px 7px 12px}
+.trk-date{flex:0 1 auto;min-width:0;padding:6px 10px;background:rgba(0,0,0,.25);border:1px solid var(--line-hairline);border-radius:9px;
+  color:var(--text-primary);font:500 12.5px var(--font-core);color-scheme:dark}
+.trk-date:focus{outline:none;border-color:var(--line-node);box-shadow:var(--glow-sm)}
+.trk-status-row .trk-link{flex:none}
 .trk-sw{flex:none;width:16px;height:16px;border-radius:5px;border:1px solid rgba(255,255,255,.3)}
 .trk-hist,.trk-notes{list-style:none;margin:0;padding:0}
 .trk-hist li{display:flex;align-items:center;gap:7px;padding:2px 0;font-size:12px}
