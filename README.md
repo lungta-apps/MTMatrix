@@ -41,6 +41,7 @@ Built for Montana DOR appraisers, not the general public.
 
 **Side panel**
 - Properties list with per-property measurements, a line of total appraised values by year, and an estimated-value total (a rough sum of feature costs, not an appraisal).
+- **Full-screen map:** the ⤢ button at the end of the map toolbar fills the screen with the map (toolbar, tracking panel and parcel card come along; the Properties sidebar is hidden). Esc or the button again comes back.
 - **Address numbers on the map:** zoomed in close (zoom 18+), each parcel shows its house number.
 
 **Parcel tracking (construction tracking)**
@@ -49,7 +50,8 @@ Built for Montana DOR appraisers, not the general public.
 - **Open a set** from the list (it zooms to its parcels and loads them into the Properties side panel, up to 50); **‹ Sets** goes back and takes them out of the list again (parcels you selected yourself stay). To grow a set: go back to the list, select more parcels, open the set and click **Add N selected parcels to this set** (or right-click a parcel → *Add it to this set*).
 - **Colors:** each set has its own legend of colors with meanings you choose (it starts with Foundation, Framing, Dried in, Complete, Revisit). Pick a color, then click parcels, or use Box / Polygon to paint the set's parcels in an area. The **Eraser** turns a parcel back to white.
 - **Labels:** short codes with a meaning you write (e.g. **NQ** = Non-qual). Pick a label, then click parcels to add or remove it; a parcel can have several. Codes show on the parcel when zoomed in.
-- **Reorder** colors and labels with the ▲▼ arrows; the card and the label codes on the map follow that order.
+- **Reorder** colors and labels by dragging the ⠿ grip on the left of a row (or focus the grip and use ↑ / ↓); the card and the label codes on the map follow that order.
+- **Rename:** double-click a color or label to edit its name (Enter saves, Esc cancels; on a label, Tab goes from the code to its meaning). A single click just picks it.
 - **Movable panel:** drag the tracking panel by its header to get it out of the way (remembered in this browser); double-click the header to put it back.
 - **Parcel card:** with **Notes** picked (or right-click a parcel), a card shows the address, geocode, color, an **LV date** (last visited; **Today** fills it in, also shown in the Properties side panel), labels, a dated **history** of color changes and **dated notes** (Ctrl+Enter adds one). A parcel with notes gets a small amber dot in a corner on the map.
 - A set's parcels show at every zoom (with a dot when zoomed out). **Zoom to set** fits the map to them.

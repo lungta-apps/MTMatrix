@@ -467,12 +467,72 @@
     });
     c._total = total; c._labels = lc; return c;
   }
-  // ▲▼ to reorder a color ("color") or a label ("label"); i = its place in the list of n.
-  function moveBtns(kind, id, name, i, n){
-    return '<span class="trk-move">'
-      + '<button class="trk-mv" data-k="' + kind + 'up" data-id="' + esc(id) + '"' + (i ? '' : ' disabled') + ' title="Move up" aria-label="Move ' + esc(name) + ' up">▲</button>'
-      + '<button class="trk-mv" data-k="' + kind + 'down" data-id="' + esc(id) + '"' + (i === n - 1 ? ' disabled' : '') + ' title="Move down" aria-label="Move ' + esc(name) + ' down">▼</button>'
-      + '</span>';
+  // Grip dots to drag a color ("color") or label ("label") row up or down (see wireRowDrag). Arrow keys work too.
+  function grip(kind, id, name){
+    return '<span class="trk-drag" data-drag="' + kind + '" data-id="' + esc(id) + '" tabindex="0" role="button"'
+      + ' title="Drag to reorder" aria-label="Reorder ' + esc(name) + ' (drag, or arrow keys)">⠿</span>';
+  }
+  // Turn a read-only name box into an editable one (double-click, or a brand-new color / label).
+  function startEdit(inp){
+    if(!inp) return;
+    inp.dataset.was = inp.value;
+    inp.readOnly = false; inp.classList.add("editing");
+    inp.focus(); inp.select();
+  }
+  // Save a new order of colors or labels, read from the rows as they now sit in the panel.
+  function applyOrder(kind, ids){
+    var list = kind === "color" ? cur.legend : cur.labels, byId = {};
+    list.forEach(function(x){ byId[x.id] = x; });
+    var next = ids.map(function(id){ return byId[id]; }).filter(Boolean);
+    if(next.length !== list.length || next.every(function(x, i){ return x === list[i]; })) return false;
+    if(kind === "color") cur.legend = next; else cur.labels = next;
+    save(cur); refreshCard();
+    if(kind === "label") drawAll();   // label codes on the map follow the list order
+    return true;
+  }
+  function rowIds(box, kind){
+    return Array.prototype.map.call(box.querySelectorAll('[data-row="' + kind + '"]'), function(r){ return r.dataset.id; });
+  }
+  // Keyboard: focus a grip, then ↑ / ↓ moves that row.
+  function keyReorder(e){
+    if(e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+    e.preventDefault();
+    var g = e.target, kind = g.dataset.drag, id = g.dataset.id, row = g.closest("[data-row]");
+    var ids = rowIds(row.parentNode, kind), i = ids.indexOf(id), j = i + (e.key === "ArrowUp" ? -1 : 1);
+    if(i < 0 || j < 0 || j >= ids.length) return;
+    ids.splice(j, 0, ids.splice(i, 1)[0]);
+    if(applyOrder(kind, ids)){
+      renderPanel();
+      var again = document.querySelector('#trkPanel .trk-drag[data-drag="' + kind + '"][data-id="' + id + '"]'); if(again) again.focus();
+    }
+  }
+  // Mouse / touch: press the grip and drag the row; it slides past its neighbors as you go and drops where you let go.
+  var dragEnded = 0;
+  function wireRowDrag(el){
+    el.addEventListener("pointerdown", function(e){
+      var g = e.target.closest(".trk-drag");
+      if(!g || e.button !== 0 || !cur) return;
+      e.preventDefault(); e.stopPropagation();
+      var kind = g.dataset.drag, row = g.closest("[data-row]"), box = row.parentNode;
+      row.classList.add("trk-dragrow"); el.classList.add("trk-sorting");
+      function move(ev){
+        // The row goes in front of the first other row whose middle is below the pointer (works for fast drags too).
+        var others = Array.prototype.filter.call(box.querySelectorAll('[data-row="' + kind + '"]'), function(r){ return r !== row; });
+        if(!others.length) return;
+        var before = others.filter(function(r){ var b = r.getBoundingClientRect(); return ev.clientY < b.top + b.height / 2; })[0];
+        var ref = before || others[others.length - 1].nextSibling;
+        if(ref !== row && ref !== row.nextSibling) box.insertBefore(row, ref);
+      }
+      function up(){
+        window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); window.removeEventListener("pointercancel", up);
+        row.classList.remove("trk-dragrow"); el.classList.remove("trk-sorting");
+        dragEnded = Date.now();   // the click that follows a drag shouldn't pick the row as the brush
+        applyOrder(kind, rowIds(box, kind));
+        renderPanel();
+      }
+      // On the window, so the drag keeps working if the pointer leaves the grip or the panel.
+      window.addEventListener("pointermove", move); window.addEventListener("pointerup", up); window.addEventListener("pointercancel", up);
+    });
   }
   function lastBackup(){ try{ return localStorage.getItem("mtmatrix.trackBackup"); }catch(e){ return null; } }
   var shownSel = -1;   // how many selected parcels the panel last offered to add (to re-render only on a change)
@@ -505,23 +565,23 @@
         + '<span class="trk-muted trk-count">' + plural(c._total, "parcel") + '</span></div>';
       h += '<div class="trk-lbl">Colors · click one, then click parcels</div><div class="trk-brushes">';
       h += '<button class="trk-brush' + (brush === "notes" ? " on" : "") + '" data-brush="notes"><span class="trk-ico">✎</span><span class="trk-bl">Notes — click a parcel to open it</span></button>';
-      cur.legend.forEach(function(l, i){
-        h += '<div class="trk-brush' + (brush === l.id ? " on" : "") + '" data-brush="' + esc(l.id) + '">'
+      cur.legend.forEach(function(l){
+        h += '<div class="trk-brush' + (brush === l.id ? " on" : "") + '" data-row="color" data-id="' + esc(l.id) + '" data-brush="' + esc(l.id) + '">'
+          + grip("color", l.id, l.label)
           + '<input type="color" class="trk-color" data-color="' + esc(l.id) + '" value="' + esc(l.color) + '" title="Change color">'
-          + '<input class="trk-label" data-label="' + esc(l.id) + '" value="' + esc(l.label) + '" maxlength="40" title="What this color means">'
+          + '<input class="trk-label" data-label="' + esc(l.id) + '" value="' + esc(l.label) + '" maxlength="40" readonly title="' + esc(l.label) + ' · double-click to rename">'
           + '<span class="trk-n">' + (c[l.id] || 0) + '</span>'
-          + moveBtns("color", l.id, l.label, i, cur.legend.length)
           + '<button class="trk-x small" data-k="delcolor" data-id="' + esc(l.id) + '" title="Delete this color" aria-label="Delete color">&times;</button></div>';
       });
       h += '<button class="trk-brush' + (brush === "erase" ? " on" : "") + '" data-brush="erase"><span class="trk-ico">⌫</span><span class="trk-bl">Eraser — back to white</span></button>';
       h += '</div><div class="trk-row"><button class="trk-link" data-k="addcolor">+ Add color</button></div>';
       h += '<div class="trk-lbl">Labels</div><div class="trk-brushes">';
-      cur.labels.forEach(function(l, i){
-        h += '<div class="trk-brush' + (brush === "lab:" + l.id ? " on" : "") + '" data-brush="lab:' + esc(l.id) + '">'
-          + '<input class="trk-code" data-labcode="' + esc(l.id) + '" value="' + esc(l.code) + '" maxlength="8" title="Label shown on the map">'
-          + '<input class="trk-label" data-labmean="' + esc(l.id) + '" value="' + esc(l.meaning || "") + '" maxlength="80" placeholder="What it means" title="What this label means">'
+      cur.labels.forEach(function(l){
+        h += '<div class="trk-brush' + (brush === "lab:" + l.id ? " on" : "") + '" data-row="label" data-id="' + esc(l.id) + '" data-brush="lab:' + esc(l.id) + '">'
+          + grip("label", l.id, l.code)
+          + '<input class="trk-code" data-labcode="' + esc(l.id) + '" value="' + esc(l.code) + '" maxlength="8" readonly title="Label shown on the map · double-click to change">'
+          + '<input class="trk-label" data-labmean="' + esc(l.id) + '" value="' + esc(l.meaning || "") + '" maxlength="80" readonly placeholder="What it means (double-click)" title="' + esc(l.meaning || "What this label means") + ' · double-click to edit">'
           + '<span class="trk-n">' + (c._labels[l.id] || 0) + '</span>'
-          + moveBtns("label", l.id, l.code, i, cur.labels.length)
           + '<button class="trk-x small" data-k="dellabel" data-id="' + esc(l.id) + '" title="Delete this label" aria-label="Delete label">&times;</button></div>';
       });
       h += '</div><div class="trk-row"><button class="trk-link" data-k="addlabel">+ Add label</button></div>';
@@ -621,7 +681,7 @@
           var col = NEW_COLORS.filter(function(x){ return used.indexOf(x) < 0; })[0] || "#8a94a6";
           var l = {id: uid(), label: "New color", color: col};
           cur.legend.push(l); save(cur); brush = l.id; renderPanel(); updateHint();
-          var inp = el.querySelector('[data-label="' + l.id + '"]'); if(inp){ inp.focus(); inp.select(); }
+          startEdit(el.querySelector('[data-label="' + l.id + '"]'));   // a new color starts out being named
         }
         else if(k === "delcolor" && cur){
           var lg = legendById(b.dataset.id), used2 = counts()[b.dataset.id] || 0;
@@ -632,21 +692,10 @@
           if(brush === lg.id) brush = "notes";
           save(cur); drawAll(); renderPanel(); refreshCard(); updateHint();
         }
-        else if(/^(color|label)(up|down)$/.test(k) && cur){
-          // Reorder the colors or labels (the card's lists follow this order too).
-          var list = k.indexOf("color") === 0 ? cur.legend : cur.labels;
-          var from = list.findIndex(function(x){ return x.id === b.dataset.id; }), to = from + (/up$/.test(k) ? -1 : 1);
-          if(from < 0 || to < 0 || to >= list.length) return;
-          list.splice(to, 0, list.splice(from, 1)[0]);
-          save(cur); renderPanel(); refreshCard();
-          if(list === cur.labels) drawAll();   // label codes on the map follow the list order
-          var again = el.querySelector('[data-k="' + k + '"][data-id="' + b.dataset.id + '"]');   // keep focus for repeated keyboard moves
-          if(again && !again.disabled) again.focus();
-        }
         else if(k === "addlabel" && cur){
           var nl = {id: uid(), code: "NEW", meaning: ""};
           cur.labels.push(nl); save(cur); brush = "lab:" + nl.id; renderPanel(); updateHint(); refreshCard();
-          var ci = el.querySelector('[data-labcode="' + nl.id + '"]'); if(ci){ ci.focus(); ci.select(); }
+          startEdit(el.querySelector('[data-labcode="' + nl.id + '"]'));
         }
         else if(k === "dellabel" && cur){
           var lab = labelById(b.dataset.id), usedL = counts()._labels[b.dataset.id] || 0;
@@ -664,7 +713,15 @@
       var so = e.target.closest("[data-open]");
       if(so){ brush = "notes"; selectSet(so.dataset.open, true); return; }
       var br = e.target.closest("[data-brush]");
-      if(br && !e.target.closest("input")) setBrush(br.dataset.brush);
+      if(br && !e.target.closest("input, .trk-drag") && Date.now() - dragEnded > 400) setBrush(br.dataset.brush);
+    });
+    // Names are plain text until double-clicked (a single click just picks the color / label as the brush).
+    // Double-click anywhere on a row edits its name (on a label row: the code, or the meaning if that was clicked).
+    el.addEventListener("dblclick", function(e){
+      var row = e.target.closest("[data-row]");
+      if(!row || e.target.closest(".trk-color, .trk-drag, button")) return;
+      var inp = e.target.matches("input[readonly]") ? e.target : row.querySelector("input[readonly]:not(.trk-color)");
+      if(inp){ e.preventDefault(); startEdit(inp); }
     });
     // Clicking into a color / label box also picks it as the brush.
     el.addEventListener("focusin", function(e){
@@ -692,7 +749,23 @@
         if(lm){ lm.meaning = clean(t.value, 80); save(cur); refreshCard(); }
       }
     });
-    el.addEventListener("keydown", function(e){ var d = e.target.dataset || {}; if(e.key === "Enter" && (d.label || d.labcode || d.labmean)) e.target.blur(); });
+    el.addEventListener("keydown", function(e){
+      var t = e.target, d = t.dataset || {};
+      if(d.drag){ keyReorder(e); return; }
+      if(!(d.label || d.labcode || d.labmean) || t.readOnly) return;
+      if(e.key === "Enter"){ e.preventDefault(); t.blur(); }
+      else if(e.key === "Escape"){ e.preventDefault(); e.stopPropagation(); t.value = t.dataset.was || ""; t.blur(); }   // cancel the edit
+      else if(e.key === "Tab" && !e.shiftKey && d.labcode){   // code → meaning, still editing
+        e.preventDefault(); t.blur();
+        startEdit(el.querySelector('[data-labmean="' + d.labcode + '"]'));
+      }
+    });
+    // Leaving a name box ends the edit (the change handler above has saved it).
+    el.addEventListener("focusout", function(e){
+      var t = e.target;
+      if(t.matches && t.matches(".trk-label, .trk-code") && !t.readOnly){ t.readOnly = true; t.classList.remove("editing"); t.setSelectionRange(0, 0); }
+    });
+    wireRowDrag(el);
     document.getElementById("trkFile").addEventListener("change", function(){ var f = this.files && this.files[0]; this.value = ""; if(f) importBackup(f); });
   })();
 

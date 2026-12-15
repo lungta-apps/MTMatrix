@@ -39,12 +39,18 @@
 .trk-color::-webkit-color-swatch-wrapper{padding:2px}
 .trk-color::-webkit-color-swatch{border:none;border-radius:4px}
 .trk-label{flex:1 1 auto;min-width:0;background:transparent;border:1px solid transparent;border-radius:6px;padding:3px 6px;color:var(--text-primary);font:500 12.5px var(--font-core)}
-.trk-label:hover{border-color:var(--line-hairline)}
-.trk-label:focus{outline:none;border-color:var(--line-node);background:rgba(0,0,0,.25)}
-.trk-move{flex:none;display:flex;flex-direction:column;gap:1px}
-.trk-mv{width:18px;height:13px;padding:0;border:0;border-radius:3px;background:transparent;color:var(--text-body);font-size:9px;line-height:13px;cursor:pointer}
-.trk-mv:hover:not(:disabled){color:var(--text-primary);background:rgba(255,255,255,.12)}
-.trk-mv:disabled{opacity:.25;cursor:default}
+/* Names read as plain text; double-click makes them editable (tracking.js startEdit). */
+.trk-label[readonly],.trk-code[readonly]{cursor:pointer;caret-color:transparent;user-select:none;-webkit-user-select:none;text-overflow:ellipsis}
+.trk-label[readonly]:focus,.trk-code[readonly]:focus{outline:none}
+.trk-label:not([readonly]):focus{outline:none;border-color:var(--cyan-400);background:rgba(0,0,0,.35)}
+/* Grip dots to drag a color / label row up or down. */
+.trk-drag{flex:none;width:12px;margin:0 -4px 0 -2px;color:var(--text-muted);font-size:14px;line-height:1;text-align:center;cursor:grab;
+  touch-action:none;user-select:none;-webkit-user-select:none;border-radius:3px;opacity:.6}
+.trk-brush:hover .trk-drag,.trk-drag:focus-visible{opacity:1}
+.trk-drag:hover{color:var(--cyan-300)}
+.trk-drag:focus-visible{outline:1px solid var(--cyan-400)}
+.trk-sorting,.trk-sorting *{cursor:grabbing!important}
+.trk-brush.trk-dragrow{position:relative;z-index:1;border-color:var(--cyan-400);background:var(--bg-node-hover);box-shadow:0 4px 14px rgba(0,0,0,.45)}
 .trk-n{flex:none;min-width:20px;text-align:right;font:600 11px var(--font-mono);color:var(--text-muted)}
 
 .trk-foot{margin-top:12px;padding-top:10px;border-top:1px solid var(--line-hairline);display:flex;flex-wrap:wrap;gap:6px}
@@ -88,7 +94,7 @@
 .trk-out{margin:10px 0 0}
 .trk-code{flex:none;width:52px;background:rgba(0,0,0,.3);border:1px solid rgba(255,255,255,.3);border-radius:6px;padding:3px 5px;
   color:#fff;font:700 11.5px var(--font-mono);text-align:center}
-.trk-code:focus{outline:none;border-color:var(--cyan-400)}
+.trk-code:not([readonly]):focus{outline:none;border-color:var(--cyan-400);box-shadow:var(--glow-sm)}
 .trk-label::placeholder{color:var(--text-muted)}
 
 .trk-chips{display:flex;flex-wrap:wrap;gap:5px}

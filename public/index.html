@@ -93,6 +93,11 @@
 
   /* map */
   .map-wrap{position:relative;flex:1 1 auto;min-height:320px}
+  .btn.icon-only{padding:9px 11px}
+  /* Full-screen map: the map panel (toolbar + map + tracking panel/card) covers the whole window; the
+     Properties sidebar and search bar are hidden behind it. Toasts and modals sit above (z-index 1000+). */
+  body.mapfull #mapPanel{position:fixed;inset:0;z-index:900;border-radius:0;border:0}
+  body.mapfull{overflow:hidden}
   #map{position:absolute;inset:0;width:100%;height:100%}
   .leaflet-container{background:#050a13;font:inherit}
   .leaflet-control-attribution{background:rgba(3,6,12,.7)!important;color:var(--ink-4)!important;font-size:10px!important}
@@ -327,6 +332,8 @@
   <symbol id="ic-dock" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M15 3v18"/></symbol>
   <symbol id="ic-sum" viewBox="0 0 24 24"><path d="M18 5H6l6 7-6 7h12"/></symbol>
   <symbol id="ic-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></symbol>
+  <symbol id="ic-expand" viewBox="0 0 24 24"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></symbol>
+  <symbol id="ic-shrink" viewBox="0 0 24 24"><path d="M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7"/></symbol>
   <symbol id="ic-brush" viewBox="0 0 24 24"><path d="M18.4 2.6a2 2 0 0 1 2.9 2.9L11 15.8 8.2 13Z"/><path d="M7 14.5c-2.2 0-3.5 1.6-3.5 3.5 0 1.3-.7 2-1.5 2.5 1 .6 2.3 1 3.5 1 2.5 0 4.5-1.7 4.5-4.2Z"/></symbol>
 </defs></svg>
 
@@ -351,7 +358,7 @@
   </header>
 
   <main>
-    <section class="panel">
+    <section class="panel" id="mapPanel">
       <div class="panel-head"><h2><svg class="icon"><use href="#ic-map"/></svg> Parcel Map</h2>
         <div class="ph-spacer"></div>
         <select id="basemapSel" title="Basemap" aria-label="Basemap">
@@ -362,6 +369,7 @@
         <button class="btn" id="boxBtn"><svg class="icon"><use href="#ic-box"/></svg> Box</button>
         <button class="btn" id="polyBtn"><svg class="icon"><use href="#ic-poly"/></svg> Polygon</button>
         <button class="btn" id="trackBtn" title="Track construction: paint parcels with your own colors and keep dated notes (saved in this browser)"><svg class="icon"><use href="#ic-brush"/></svg> Track</button>
+        <button class="btn icon-only" id="fullBtn" title="Full screen map (Esc to exit)" aria-label="Full screen map"><svg class="icon"><use href="#ic-expand"/></svg></button>
       </div>
       <div class="map-wrap">
         <div id="map"></div>
@@ -733,6 +741,36 @@
   map.on("moveend", scheduleLoad);
   map.on("moveend", function(){ if(rows.length) render(); });
   map.on("zoomend", function(){ listedVisibility(); });
+
+  // ---- Full-screen map ----
+  // The map panel (toolbar, map, tracking panel and parcel card) fills the window, and the browser goes full
+  // screen too when it allows. Esc, or the button again, comes back. The Properties sidebar is hidden meanwhile.
+  var mapFull=false;
+  function setMapFull(on){
+    on=!!on; if(on===mapFull) return;
+    mapFull=on;
+    document.body.classList.toggle("mapfull",on);
+    var b=$("fullBtn");
+    b.innerHTML='<svg class="icon"><use href="#ic-'+(on?"shrink":"expand")+'"/></svg>';
+    b.title=on?"Exit full screen (Esc)":"Full screen map (Esc to exit)";
+    b.setAttribute("aria-label",on?"Exit full screen":"Full screen map");
+    b.classList.toggle("primary",on);
+    try{
+      if(on && document.documentElement.requestFullscreen && !document.fullscreenElement) document.documentElement.requestFullscreen().catch(function(){});
+      if(!on && document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(function(){});
+    }catch(e){}
+    // Let the new size settle, then redraw the map and load parcels for the bigger (or smaller) view.
+    setTimeout(function(){ map.invalidateSize(); scheduleLoad(); },60);
+  }
+  $("fullBtn").addEventListener("click",function(){ setMapFull(!mapFull); });
+  // Leaving the browser's full screen (its own Esc, F11 …) leaves full-screen map too.
+  document.addEventListener("fullscreenchange",function(){ if(!document.fullscreenElement && mapFull) setMapFull(false); });
+  // Esc when the browser didn't go full screen. Other things Esc closes (a card, a dialog, a polygon) go first.
+  document.addEventListener("keydown",function(e){
+    if(e.key!=="Escape" || !mapFull || document.fullscreenElement) return;
+    if(tool!=="none" || document.querySelector(".modal:not([hidden])") || !$("trkCard").hidden) return;
+    setMapFull(false);
+  });
 
   // Parcel shapes by hyphen-less geocode, so locating the same parcel twice doesn't refetch.
   var shapeCache={};
