@@ -58,6 +58,18 @@
 .trk-backup{flex-basis:100%;font-size:11px;color:var(--text-muted)}
 .trk-backup.stale{color:var(--amber-400)}
 .trk-warn{margin-top:8px;font-size:11.5px;color:var(--red-400)}
+/* Account sync: line in the panel footer + the sign-in dialog. */
+.trk-acct-line{flex-basis:100%;display:flex;align-items:center;flex-wrap:wrap;gap:4px 6px;margin-bottom:4px;font-size:12px;color:var(--text-body)}
+.trk-acct-line b{color:var(--text-primary)}
+.trk-acct-line [data-k="signout"]{margin-left:auto}
+.trk-offline{color:var(--amber-400)}
+.trk-acct{width:360px}
+.trk-acct .modal-head h2{font-size:14px}
+.trk-acct-form{padding:4px 18px 16px;font-size:12.5px}
+.trk-acct-form p{margin:8px 0 2px;line-height:1.45}
+.trk-acct-form .trk-date{width:100%}
+.trk-check{display:flex;align-items:center;gap:7px;margin-top:12px;color:var(--text-body);cursor:pointer}
+.trk-check input{accent-color:var(--cyan-400)}
 
 .trk-card-head{display:flex;align-items:flex-start;gap:8px}
 .trk-card-title{flex:1 1 auto;min-width:0}

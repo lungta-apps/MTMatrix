@@ -16,6 +16,7 @@
  *   GET /api/parcel?geocode=           one parcel shape (GeoJSON)
  *   GET /api/parcels?bbox=w,s,e,n      parcel shapes in the map view (simplified)
  *   GET /api/address?q=                address -> matching parcels (ArcGIS; cadastralapi has no address search)
+ *   /api/account/...                   username/password accounts that sync tracking sets (sync.js; Postgres)
  * Also serves public/ (the whole frontend).
  *
  * Deployed on Vercel (mt-matrix.vercel.app) as a plain Express app; settings live
@@ -648,6 +649,9 @@ app.get("/api/address", async (req, res) => {
     return res.status(err.status || 502).json({ error: `Address lookup failed (${err.message}).` });
   }
 });
+
+// Accounts + tracking-set sync (username/password; needs DATABASE_URL — see sync.js)
+app.use("/api/account", require("./sync"));
 
 // Serve the frontend
 app.use(express.static(path.join(__dirname, "public")));

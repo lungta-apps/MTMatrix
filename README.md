@@ -55,7 +55,9 @@ Built for Montana DOR appraisers, not the general public.
 - **Movable panel:** drag the tracking panel by its header to get it out of the way (remembered in this browser); double-click the header to put it back.
 - **Parcel card:** with **Notes** picked (or right-click a parcel), a card shows the address, geocode, color, an **LV date** (last visited; **Today** fills it in, also shown in the Properties side panel), labels, a dated **history** of color changes and **dated notes** (Ctrl+Enter adds one). A parcel with notes gets a small amber dot in a corner on the map.
 - A set's parcels show at every zoom (with a dot when zoomed out). **Zoom to set** fits the map to them.
-- **Saved in your browser only** (IndexedDB) and kept between visits. Each person who opens the site has their own private tracking; nothing goes to the server. Clearing browser data erases it, so use **Export backup** (a `.json` file) and **Import** to restore it or move it to another computer. Localhost and the live site keep separate data.
+- **Saved in your browser** (IndexedDB) and kept between visits. Each person who opens the site has their own tracking. Clearing browser data erases it, so use **Export backup** (a `.json` file) and **Import** to restore it or move it to another computer. Localhost and the live site keep separate data.
+- **Sign in to sync (optional):** **Sign in** at the bottom of the Tracking sets list. Pick any username and password (no email); **Create account** the first time. Your sets are then also kept in your account, and the same username and password on another device brings them there. Sets already in a browser are added to the account when you sign in. Changes from another device show up when the page loads, when you come back to the tab, and every couple of minutes. If the same set was changed on two devices, the most recent change wins. **Keep me signed in** (on by default) stays signed in after the browser closes. There's no password reset. The sign-in line only appears when the server has a database (`DATABASE_URL`, see Deployment).
+- **History entries** on the parcel card have an **×** to remove one (e.g. an accidental color). The parcel's current color doesn't change.
 
 ---
 
@@ -90,12 +92,13 @@ The server reshapes Montana's responses into one stable format, so if Montana's 
 
 ```
 MTMatrixRepo/
-├─ server.js           Express proxy: 4 API routes + serves public/
+├─ server.js           Express proxy: Montana API routes + serves public/
+├─ sync.js             Accounts (username/password) + tracking-set sync, stored in Postgres (/api/account/*)
 ├─ public/
 │  ├─ index.html       The frontend: map, side panel, Feature Matrix, pop-out (HTML + CSS + JS in one file)
-│  ├─ tracking.js      Parcel tracking: sets from selected parcels, colors, labels, notes card, IndexedDB storage, backup files
-│  └─ tracking.css     Styles for the tracking panel and parcel card
-├─ package.json        One dependency: express
+│  ├─ tracking.js      Parcel tracking: sets from selected parcels, colors, labels, notes card, IndexedDB storage, backup files, account sync
+│  └─ tracking.css     Styles for the tracking panel, parcel card and sign-in dialog
+├─ package.json        Dependencies: express, pg
 ├─ package-lock.json
 ├─ .gitignore
 └─ README.md
@@ -113,6 +116,7 @@ Leaflet 1.9.4 and SheetJS 0.18.5 (cdnjs); MapLibre GL 5.24.0 and @maplibre/mapli
 | `GET /api/parcels?bbox=w,s,e,n` | All parcel shapes in the map view (simplified), with `ADDRESS` / `CITYSTATEZIP` when on file | ArcGIS |
 | `GET /api/address?q=` | Address → matching parcels (up to 25) | ArcGIS |
 | `GET /api/owner-search?name=&countyId=&taxYear=` | Parcels whose primary owner matches `name` exactly (ignoring case, commas/periods, extra spaces). `countyId` = 2-digit geocode county prefix (03 = Yellowstone). Filters Montana's loose `/v1/Properties/Search` results. | cadastralapi |
+| `/api/account/…` | Sign-up / sign-in / sign-out and saving tracking sets to an account: `GET me`, `POST signup`, `POST login`, `POST logout`, `GET sets?since=`, `PUT sets/:id`, `DELETE sets/:id`. Details in the header of `sync.js`. Passwords are hashed with scrypt; sessions are random tokens (stored hashed) that expire after a year unused; 10 wrong passwords lock an account for 15 minutes. A set is only saved if it's newer than the stored copy. | Postgres |
 
 `/api/slice` returns:
 
@@ -166,7 +170,8 @@ Other useful test parcels:
 - **Where:** Vercel, project URL https://mt-matrix.vercel.app.
 - **How:** the GitHub repo was imported through the Vercel dashboard. Every push to `main` redeploys automatically.
 - **Config lives on Vercel, not in this repo.** There is no `vercel.json`, `.vercel/` folder, or `api/` serverless folder. Vercel runs `server.js` as a plain Express app with its zero-config Express support. Build, runtime, and domain settings are in the Vercel dashboard for the project.
-- **Environment variables:** none. Montana's APIs are public and keyless, and the basemaps used are keyless.
+- **Environment variables:** `DATABASE_URL` (or `POSTGRES_URL`): a Postgres connection string (Neon via the Vercel dashboard's Storage tab, or Supabase) for accounts + sync. The tables (`mt_users`, `mt_sessions`, `mt_sets`) are created on first use. Without it the site works as before and the sign-in line is hidden. Nothing else: Montana's APIs and the basemaps are keyless.
+- **Running locally with sync:** set `DATABASE_URL` before `npm start` (for example `$env:DATABASE_URL="postgres://…"` in PowerShell).
 - **To deploy:** commit and push to `main`. Check the Vercel dashboard if a deploy fails.
 
 ---

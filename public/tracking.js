@@ -5,8 +5,9 @@
 // color); the user paints members with legend colors (Foundation, Framing, …), tags them with short labels whose
 // meaning the user writes down (e.g. NQ = Non-qual), and keeps dated notes. Every status change is kept as history.
 //
-// Everything is saved in THIS browser only (IndexedDB), so each person who opens the site has their own private
-// tracking data; nothing is sent to the server. Export / Import of a backup file moves it between computers.
+// Everything is saved in THIS browser (IndexedDB), so each person who opens the site has their own tracking data.
+// Signing in (username + password, see "Account sync" below and sync.js) also keeps the sets in an account on the
+// server so they show up on other devices. Export / Import of a backup file still works either way.
 //
 // Hooks into index.html through window.MTCore (map, parcel layer, helpers). index.html calls back into
 // window.MTTrack when tracking mode is on: parcel clicks, right-clicks, Box/Polygon areas, parcel loads, and
@@ -43,9 +44,11 @@
   function dbDelete(id){ return dbRun("readwrite", function(s){ return s.delete(id); }); }
 
   // Debounced save of the sets that changed. Ask the browser once to keep this data even when disk space runs low.
+  // keepTime: housekeeping (e.g. filling in a parcel shape) that shouldn't count as an edit, so it never makes a
+  // stale copy look newer than the one in the account.
   var dirty = {}, saveTimer = null, askedPersist = false;
-  function save(set){
-    set.updated = new Date().toISOString();
+  function save(set, keepTime){
+    if(!keepTime || !set.updated) set.updated = new Date().toISOString();
     dirty[set.id] = set;
     clearTimeout(saveTimer); saveTimer = setTimeout(flush, 250);
   }
@@ -53,6 +56,7 @@
     clearTimeout(saveTimer);
     var list = Object.keys(dirty).map(function(k){ return dirty[k]; });
     dirty = {};
+    queuePush(list);
     if(!list.length || !storageOk) return Promise.resolve();
     if(!askedPersist){ askedPersist = true; try{ navigator.storage && navigator.storage.persist && navigator.storage.persist(); }catch(e){} }
     return Promise.all(list.map(dbPut)).catch(function(){
@@ -248,7 +252,7 @@
       }, function(){}).then(function(){ delete fetching[k]; return worker(); });
     }
     var workers = []; for(var w = 0; w < Math.min(6, todo.length); w++) workers.push(worker());
-    return Promise.all(workers).then(function(){ if(got){ save(s); if(s === cur) drawAll(); } });
+    return Promise.all(workers).then(function(){ if(got){ save(s, true); if(s === cur) drawAll(); } });
   }
 
   // ---------- Painting (members only) ----------
@@ -598,10 +602,11 @@
       el.innerHTML = h; el.hidden = false; placePanel();
       return;
     }
-    var lb = lastBackup(), stale = !lb || (Date.now() - new Date(lb).getTime() > 14 * 864e5);
-    h += '<div class="trk-foot"><button class="btn trk-small" data-k="export">Export backup</button>'
+    // Signed in, the account is the backup, so an old backup file is nothing to warn about.
+    var lb = lastBackup(), stale = !acct.user && (!lb || (Date.now() - new Date(lb).getTime() > 14 * 864e5));
+    h += '<div class="trk-foot">' + acctFoot() + '<button class="btn trk-small" data-k="export">Export backup</button>'
       + '<button class="btn trk-small" data-k="import">Import</button>'
-      + '<div class="trk-backup' + (stale && c._total ? " stale" : "") + '">Saved in this browser · last backup: ' + (lb ? esc(fmtDate(lb)) : "never") + '</div></div>';
+      + '<div class="trk-backup' + (stale && sets.length ? " stale" : "") + '">' + (acct.user ? "Saved in this browser and your account" : "Saved in this browser") + ' · last backup: ' + (lb ? esc(fmtDate(lb)) : "never") + '</div></div>';
     if(!storageOk) h += '<div class="trk-warn">This browser can’t save data — changes will be lost when you close the page. Export a backup.</div>';
     el.innerHTML = h; el.hidden = false; placePanel();
   }
@@ -681,6 +686,7 @@
           var id = cur.id; delete dirty[id];
           sets = sets.filter(function(s){ return s.id !== id; });
           if(storageOk) dbDelete(id).catch(function(){});
+          queueDelete(id);
           selectSet(sets[0] ? sets[0].id : null);
         }
         else if(k === "addcolor" && cur){
@@ -713,6 +719,8 @@
           if(brush === "lab:" + lab.id) brush = "notes";
           save(cur); drawAll(); renderPanel(); refreshCard(); updateHint();
         }
+        else if(k === "signin") openSignIn();
+        else if(k === "signout") signOut();
         else if(k === "export") exportBackup();
         else if(k === "import") document.getElementById("trkFile").click();
         return;
@@ -805,6 +813,8 @@
           if(!confirm("Your browser already has the set “" + have.name + "”. Replace it with the copy from the backup (" + plural(Object.keys(s.parcels).length, "parcel") + ")?")) return;
           sets[sets.indexOf(have)] = s; replaced++;
         } else { sets.push(s); added++; }
+        s.updated = nowIso();   // an import is a fresh change: it should win over the copy in the account
+        forgetDeleted(s.id);
         dirty[s.id] = s; if(!firstId) firstId = s.id;
       });
       flush();
@@ -812,6 +822,223 @@
       toast(added || replaced ? ("Imported " + plural(added + replaced, "set") + (replaced ? " (" + replaced + " replaced)" : "")) : "Nothing imported");
     };
     reader.readAsText(file);
+  }
+
+  // ---------- Account sync (username + password; server side in sync.js) ----------
+  // Signed in, every save also goes to the account, and the account is checked for changes from other devices
+  // when the page loads, when it comes back into view, and every couple of minutes. Each set carries its own
+  // "updated" time and the newer copy of a set wins. Deleting a set leaves a marker (here until the account has
+  // it, and in the account) so the other devices drop it too instead of bringing it back.
+  var TOKEN_KEY = "mtmatrix.syncToken", DEL_KEY = "mtmatrix.syncDeleted";
+  var acct = {enabled: false, user: null, state: "", since: null};
+  var pushQ = {}, pushing = false, retryTimer = null, pulling = null, lastPull = 0;
+  function getToken(){ try{ return localStorage.getItem(TOKEN_KEY) || sessionStorage.getItem(TOKEN_KEY); }catch(e){ return null; } }
+  // keep = "Keep me signed in": the sign-in survives closing the browser (otherwise it lasts until the tab is closed).
+  function setToken(t, keep){
+    try{ localStorage.removeItem(TOKEN_KEY); sessionStorage.removeItem(TOKEN_KEY); if(t) (keep ? localStorage : sessionStorage).setItem(TOKEN_KEY, t); }catch(e){}
+  }
+  function deletedMarks(){ try{ return JSON.parse(localStorage.getItem(DEL_KEY)) || {}; }catch(e){ return {}; } }
+  function markDeleted(id, at){ var m = deletedMarks(); if(at) m[id] = at; else delete m[id]; try{ localStorage.setItem(DEL_KEY, JSON.stringify(m)); }catch(e){} }
+  function forgetDeleted(id){ if(deletedMarks()[id]) markDeleted(id, null); }
+  function tOf(x){ var t = Date.parse(x); return isNaN(t) ? 0 : t; }
+  function sortSets(){ sets.sort(function(a, b){ return String(a.created).localeCompare(String(b.created)); }); }
+  function api(method, path, body){
+    var t = getToken(), hd = {"Content-Type": "application/json"};
+    if(t) hd.Authorization = "Bearer " + t;
+    return fetch("/api/account" + path, {method: method, headers: hd, body: body ? JSON.stringify(body) : undefined}).then(function(r){
+      return r.json().catch(function(){ return {}; }).then(function(j){ return {status: r.status, ok: r.ok, body: j || {}}; });
+    }, function(){ return {status: 0, ok: false, body: {}}; });   // offline
+  }
+  function setState(s){ if(acct.state !== s){ acct.state = s; if(open && !cur) renderPanel(); } }
+  function signedOut(msg){
+    setToken(null); acct.user = null; acct.since = null; pushQ = {};
+    setState(""); renderPanel();
+    if(msg) toast(msg);
+  }
+
+  // Sets saved here (flush) or deleted here go to the account, one request per set, in the background.
+  function queuePush(list){
+    if(!acct.user) return;
+    list.forEach(function(s){ pushQ[s.id] = "put"; });
+    pushSoon();
+  }
+  function queueDelete(id){
+    markDeleted(id, nowIso());   // kept even when signed out: signing in later still removes it from the account
+    if(!acct.user) return;
+    pushQ[id] = "del"; pushSoon();
+  }
+  function pushSoon(){ clearTimeout(retryTimer); retryTimer = setTimeout(pushAll, 300); }
+  function pushAll(){
+    if(pushing || !acct.user) return;
+    var ids = Object.keys(pushQ);
+    if(!ids.length){ if(acct.state !== "offline") setState("synced"); return; }
+    pushing = true; setState("saving");
+    var id = ids[0], kind = pushQ[id], s = setById(id), at = deletedMarks()[id];
+    delete pushQ[id];
+    var req = kind === "del" ? (at ? api("DELETE", "/sets/" + encodeURIComponent(id), {updated: at}) : null)
+      : (s ? api("PUT", "/sets/" + encodeURIComponent(id), {updated: s.updated, data: s}) : null);
+    if(!req){ pushing = false; pushAll(); return; }
+    req.then(function(r){
+      pushing = false;
+      if(r.status === 401) return signedOut("You were signed out of your account — sign in again to keep syncing");
+      if(r.status === 0 || r.status >= 500){
+        if(!pushQ[id]) pushQ[id] = kind;   // try again later (a newer save may already be queued)
+        setState("offline");
+        clearTimeout(retryTimer); retryTimer = setTimeout(pushAll, 30000);
+        return;
+      }
+      if(kind === "del" && (r.ok || r.status === 409)) forgetDeleted(id);
+      if(r.status === 409 && r.body.remote){
+        var name = (s && s.name) || "";
+        if(applyRemote(r.body.remote) && name)
+          toast(r.body.remote.deleted ? "“" + name + "” was deleted on another device" : "“" + name + "” was changed on another device — showing that version");
+      } else if(!r.ok) toast(r.body.error || "Couldn't save “" + ((s && s.name) || "set") + "” to your account");
+      if(acct.state === "offline") acct.state = "";
+      pushAll();
+    });
+  }
+
+  // Take the account's copy of a set (or its deletion) if it is newer than the one here. Returns true if it did.
+  function applyRemote(r){
+    var have = setById(r.id), ru = tOf(r.updated);
+    if(r.deleted){
+      if(!have || tOf(have.updated) > ru) return false;
+      sets = sets.filter(function(s){ return s !== have; });
+      delete dirty[r.id]; delete pushQ[r.id];
+      if(storageOk) dbDelete(r.id).catch(function(){});
+      if(cur === have) selectSet(null); else if(open) renderPanel();
+      C.refreshList();
+      return true;
+    }
+    if(!r.data || (have && tOf(have.updated) >= ru)) return false;
+    var s = normSet(r.data);
+    if(!validSet(s)) return false;
+    s.updated = r.updated;
+    if(have) sets[sets.indexOf(have)] = s; else { sets.push(s); sortSets(); }
+    delete dirty[r.id]; delete pushQ[r.id];
+    if(storageOk) dbPut(s).catch(function(){});
+    if(cur === have && have){
+      cur = s;
+      if(!brushValid()) brush = "notes";
+      drawAll(); refreshCard(); updateHint(); fillShapes(); syncRows();
+    }
+    if(open) renderPanel();
+    C.refreshList();
+    return true;
+  }
+
+  // Get what changed in the account (everything, the first time) and send what is newer here.
+  function pull(){
+    if(!acct.user) return Promise.resolve();
+    if(pulling) return pulling;
+    var full = !acct.since;
+    lastPull = Date.now();
+    pulling = api("GET", "/sets" + (full ? "" : "?since=" + encodeURIComponent(acct.since))).then(function(r){
+      pulling = null;
+      if(r.status === 401) return signedOut("You were signed out of your account — sign in again to keep syncing");
+      if(!r.ok){ setState("offline"); return; }
+      var marks = deletedMarks(), seen = {}, toPush = [];
+      (r.body.sets || []).forEach(function(x){
+        seen[x.id] = true;
+        if(x.deleted){ if(marks[x.id]) forgetDeleted(x.id); }
+        else if(marks[x.id] && tOf(marks[x.id]) >= tOf(x.updated)){ pushQ[x.id] = "del"; return; }   // deleted here while signed out
+        applyRemote(x);
+        var have = setById(x.id);
+        if(have && tOf(have.updated) > tOf(x.updated)) toPush.push(have);   // newer here (or deleted there but changed here since)
+      });
+      if(full){
+        sets.forEach(function(s){ if(!seen[s.id]) toPush.push(s); });   // only in this browser so far
+        Object.keys(marks).forEach(function(id){ if(!seen[id]) forgetDeleted(id); });
+      }
+      acct.since = r.body.now || null;
+      toPush.forEach(function(s){ pushQ[s.id] = "put"; });
+      setState("synced");
+      pushAll();
+    });
+    return pulling;
+  }
+  function acctStart(){
+    return api("GET", "/me").then(function(r){
+      acct.enabled = !!(r.ok && r.body.enabled);
+      if(!acct.enabled) return;
+      if(!r.body.username){ if(getToken()) signedOut(); return; }
+      acct.user = r.body.username;
+      return pull();
+    });
+  }
+  // Check again when the page comes back into view, and every 2 minutes while it is showing.
+  function pullIfStale(ms){ if(acct.user && document.visibilityState === "visible" && Date.now() - lastPull > ms) pull(); }
+  document.addEventListener("visibilitychange", function(){ pullIfStale(10000); });
+  window.addEventListener("focus", function(){ pullIfStale(10000); });
+  setInterval(function(){ pullIfStale(110000); }, 30000);
+
+  // Sign-in box (a small dialog over the page; built here so index.html needs nothing new).
+  var acctBox = null;
+  function openSignIn(){
+    if(!acctBox){
+      acctBox = document.createElement("div");
+      acctBox.className = "modal"; acctBox.id = "acctModal"; acctBox.hidden = true;
+      acctBox.innerHTML = '<div class="modal-panel trk-acct" role="dialog" aria-modal="true" aria-labelledby="acctTitle">'
+        + '<div class="modal-head"><h2 id="acctTitle">Sign in to sync your tracking sets</h2><div class="ph-spacer trk-grow"></div>'
+        + '<button class="trk-x" data-k="acctclose" title="Close" aria-label="Close">&times;</button></div>'
+        + '<form class="trk-acct-form" novalidate>'
+        + '<p class="trk-muted">Use the same username and password on any device to get your sets there. No email needed.</p>'
+        + '<label class="trk-lbl" for="acctUser">Username</label><input id="acctUser" class="trk-date" name="username" autocomplete="username" maxlength="32" spellcheck="false" autocapitalize="off">'
+        + '<label class="trk-lbl" for="acctPass">Password</label><input id="acctPass" class="trk-date" name="password" type="password" autocomplete="current-password" maxlength="200">'
+        + '<label class="trk-check"><input type="checkbox" id="acctKeep" checked> Keep me signed in on this device</label>'
+        + '<div class="trk-warn" id="acctErr" hidden></div>'
+        + '<div class="trk-row"><button class="btn primary trk-small" type="submit" data-mode="login">Sign in</button>'
+        + '<button class="btn trk-small" type="button" data-mode="signup">Create account</button></div>'
+        + '<p class="trk-muted trk-tip">New account: pick any username (3–32 letters or numbers) and a password of 6+ characters. There’s no password reset, so pick one you’ll remember. Sets already in this browser are added to your account.</p>'
+        + '</form></div>';
+      document.body.appendChild(acctBox);
+      var form = acctBox.querySelector("form");
+      var submit = function(mode){
+        var u = acctBox.querySelector("#acctUser").value.trim(), p = acctBox.querySelector("#acctPass").value;
+        var keep = acctBox.querySelector("#acctKeep").checked, err = acctBox.querySelector("#acctErr");
+        var showErr = function(m){ err.textContent = m; err.hidden = !m; };
+        if(!u || !p){ showErr("Enter a username and password."); return; }
+        showErr("");
+        acctBox.querySelectorAll("button").forEach(function(b){ b.disabled = true; });
+        api("POST", "/" + mode, {username: u, password: p}).then(function(r){
+          acctBox.querySelectorAll("button").forEach(function(b){ b.disabled = false; });
+          if(!r.ok || !r.body.token){ showErr(r.status === 0 ? "Couldn't reach the server — check your connection." : (r.body.error || "That didn't work — try again.")); return; }
+          setToken(r.body.token, keep);
+          acct.user = r.body.username; acct.since = null;
+          closeSignIn();
+          toast(mode === "signup" ? "Account “" + acct.user + "” made — your sets now sync" : "Signed in as “" + acct.user + "”");
+          renderPanel();
+          pull();
+        });
+      };
+      form.addEventListener("submit", function(e){ e.preventDefault(); submit("login"); });
+      acctBox.addEventListener("click", function(e){
+        var b = e.target.closest("button");
+        if(e.target === acctBox || (b && b.dataset.k === "acctclose")) closeSignIn();
+        else if(b && b.dataset.mode === "signup") submit("signup");
+      });
+      acctBox.addEventListener("keydown", function(e){ if(e.key === "Escape"){ e.stopPropagation(); closeSignIn(); } });
+    }
+    acctBox.querySelector("#acctPass").value = "";
+    acctBox.querySelector("#acctErr").hidden = true;
+    acctBox.hidden = false;
+    setTimeout(function(){ acctBox.querySelector("#acctUser").focus(); }, 0);
+  }
+  function closeSignIn(){ if(acctBox) acctBox.hidden = true; }
+  function signOut(){
+    if(!confirm("Sign out of “" + acct.user + "” on this device?\n\nYour sets stay in your account, and a copy stays in this browser.")) return;
+    flush();
+    var finish = function(){ api("POST", "/logout"); signedOut("Signed out"); };
+    // Let anything still being saved reach the account first (briefly).
+    var waited = 0, tick = function(){ if((pushing || Object.keys(pushQ).length) && waited < 5000){ waited += 250; pushAll(); setTimeout(tick, 250); } else finish(); };
+    tick();
+  }
+  function acctFoot(){
+    if(!acct.enabled) return "";
+    if(!acct.user) return '<div class="trk-acct-line"><button class="trk-link" data-k="signin">Sign in</button> to use your sets on other devices</div>';
+    var st = acct.state === "saving" ? "Saving…" : acct.state === "offline" ? '<span class="trk-offline">Offline — will retry</span>' : "Synced";
+    return '<div class="trk-acct-line">Account: <b>' + esc(acct.user) + '</b> · ' + st
+      + '<button class="trk-link" data-k="signout">Sign out</button></div>';
   }
 
   // ---------- Open / close tracking mode ----------
@@ -860,10 +1087,17 @@
   // ---------- Start: load saved sets ----------
   function start(list){
     // Clean out any entry saved without a parcel ID (early test builds could store one).
-    (list || []).forEach(function(s){ if(s && s.parcels && s.parcels[""]){ delete s.parcels[""]; save(s); } });
-    sets = (list || []).filter(validSet).map(normSet).sort(function(a, b){ return String(a.created).localeCompare(String(b.created)); });
-    var was = null; try{ was = localStorage.getItem("mtmatrix.trackOpen"); }catch(e){}
-    if(was) setOpen(true); else C.refreshList();   // saved LV dates are loaded now
+    (list || []).forEach(function(s){ if(s && s.parcels && s.parcels[""]){ delete s.parcels[""]; save(s, true); } });
+    sets = (list || []).filter(validSet).map(normSet);
+    sortSets();
+    // Signed in: catch up with the account first (briefly), so nothing gets edited on a stale copy.
+    var ready = function(){
+      var was = null; try{ was = localStorage.getItem("mtmatrix.trackOpen"); }catch(e){}
+      if(was) setOpen(true); else C.refreshList();   // saved LV dates are loaded now
+    };
+    var done = false, go = function(){ if(!done){ done = true; ready(); } };
+    acctStart().then(go, go);
+    setTimeout(go, 6000);
   }
   if(storageOk) dbAll().then(start, function(){ storageOk = false; start([]); });
   else start([]);
