@@ -386,11 +386,12 @@
     } else h += '<div class="trk-muted">No labels yet — add them in the Tracking panel.</div>';
     var hist = p.history.slice().reverse();
     if(hist.length){
-      h += '<div class="trk-lbl">History</div><ul class="trk-hist">' + hist.slice(0, 6).map(function(x){
-        var l = legendById(x.status);
+      h += '<div class="trk-lbl">History</div><ul class="trk-hist">' + hist.slice(0, 6).map(function(x, i){
+        var l = legendById(x.status), idx = p.history.length - 1 - i;   // position in p.history (list is shown newest first)
         return '<li><span class="trk-dot" style="background:' + esc(l ? l.color : (x.status ? "transparent" : BASE)) + '"></span>'
           + (l ? esc(l.label) : (x.status ? '<span class="trk-muted">(deleted color)</span>' : '<span class="trk-muted">White</span>'))
-          + '<span class="trk-when">' + esc(fmtDate(x.at)) + '</span></li>';
+          + '<span class="trk-when">' + esc(fmtDate(x.at)) + '</span>'
+          + '<button class="trk-x small" data-k="delhist" data-idx="' + idx + '" data-at="' + esc(x.at) + '" title="Remove from history (doesn’t change the current color)" aria-label="Remove history entry">&times;</button></li>';
       }).join("") + (hist.length > 6 ? '<li class="trk-muted">… ' + (hist.length - 6) + ' earlier</li>' : '') + '</ul>';
     }
     h += '<label class="trk-lbl" for="trkNote">Notes</label>'
@@ -435,6 +436,12 @@
       else if(k === "toglab" && p){
         setLabel(p, b.dataset.id, p.labels.indexOf(b.dataset.id) < 0);
         save(cur); drawAll(); renderPanel(); renderCard();
+      }
+      else if(k === "delhist" && p){
+        var hi = +b.dataset.idx;
+        if(!p.history[hi] || p.history[hi].at !== b.dataset.at) return;   // stale card; don't remove the wrong entry
+        p.history.splice(hi, 1);
+        save(cur); renderCard();
       }
       else if(k === "delnote" && p){
         if(!confirm("Delete this note?")) return;
