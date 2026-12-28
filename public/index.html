@@ -579,7 +579,12 @@
   function selSet(){ var s={}; rows.forEach(function(r){ s[norm(r.property.geocode)]=true; }); return s; }
   // Listed parcels the map should highlight: everything except land types switched off in the Land tab filter.
   function mapSet(){ var s={}; rows.forEach(function(r){ if(!(typeOff && typeOff[landTypeOf(r)])) s[norm(r.property.geocode)]=true; }); return s; }
+  // Parcels the open tracking set draws itself: the cyan is hidden under them, or it tints the set's see-through colors
+  // (white looked aqua).
+  var HIDDEN_STYLE={opacity:0,fillOpacity:0};
+  function isTracked(k){ return !!(window.MTTrack && MTTrack.draws(k)); }
   function parcelStyle(feat){
+    if(isTracked(norm(feat.properties.PARCELID))) return HIDDEN_STYLE;
     var sel = mapSet()[norm(feat.properties.PARCELID)];
     return sel
       ? {color:"#6ae6f7",weight:2,opacity:1,fillColor:"#22c2e0",fillOpacity:0.25}
@@ -666,6 +671,7 @@
   // Listed parcels drawn on their own (non-clickable) layer while zoomed OUT, so the results of a
   // county-wide owner search glow on the map even before the clickable parcels load (zoom 16+).
   var LISTED_STYLE={color:"#6ae6f7",weight:2,opacity:1,fillColor:"#22c2e0",fillOpacity:0.25,interactive:false};
+  var LISTED_DOT={radius:5,color:"#d5fbff",weight:1.5,opacity:1,fillColor:"#3fd8f0",fillOpacity:.9,interactive:false};
   var listedLayer=L.layerGroup(), listedDrawn={};
   function listedVisibility(){
     var show=map.getZoom()<MINZOOM;
@@ -673,6 +679,12 @@
     else if(!show && map.hasLayer(listedLayer)) map.removeLayer(listedLayer);
     if(show && focusLayer) focusLayer.eachLayer(function(l){ if(l.bringToFront) l.bringToFront(); });
   }
+  function styleListed(k){
+    var hide=isTracked(k);
+    listedDrawn[k].eachLayer(function(l){ l.setStyle(hide ? HIDDEN_STYLE : l instanceof L.CircleMarker ? LISTED_DOT : LISTED_STYLE); });
+  }
+  // The open tracking set, or what's in it, changed.
+  function trackedChanged(){ parcelLayer.setStyle(parcelStyle); Object.keys(listedDrawn).forEach(styleListed); }
   var listedRun=null;
   // noShape[k]: Montana's parcel map has no shape for it. shapeFail[k]: lookups that errored (retried up to 3 times).
   var noShape={}, shapeFail={}, retryTimer=null;
@@ -696,7 +708,8 @@
             // Shape + a dot at its center, so small parcels stay findable when the map is zoomed out to a whole county.
             var gj=L.geoJSON(fc,{style:function(){ return LISTED_STYLE; },interactive:false});
             var c=gj.getBounds().getCenter();
-            listedDrawn[k]=L.featureGroup([gj,L.circleMarker(c,{radius:5,color:"#d5fbff",weight:1.5,fillColor:"#3fd8f0",fillOpacity:.9,interactive:false})]).addTo(listedLayer);
+            listedDrawn[k]=L.featureGroup([gj,L.circleMarker(c,LISTED_DOT)]).addTo(listedLayer);
+            styleListed(k);
           }
         }catch(e){ shapeFail[k]=(shapeFail[k]||0)+1; }
       }
@@ -2074,6 +2087,7 @@
     rows:function(){ return rows; },
     addMany:addMany, removeMany:removeMany,
     refreshList:function(){ render(); },
+    trackedChanged:trackedChanged,
     drawing:function(){ return tool!=="none"; },
     loadedFeature:function(k){ var fc=loadedShape(k); return fc ? fc.features[0] : null; },
     shapeOf:function(geocode){ return loadedShape(norm(geocode)) || getShape(geocode); }

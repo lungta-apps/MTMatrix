@@ -182,7 +182,7 @@
   var MARKZOOM = 15;
   function styleFor(p){
     var l = legendById(p.status), c = l ? l.color : BASE;
-    return {color: c, weight: 2, opacity: 1, fillColor: c, fillOpacity: l ? 0.45 : 0.28};
+    return {color: c, weight: 2, opacity: 1, fillColor: c, fillOpacity: 0.45};
   }
   function featureOf(key, p){
     return {type: "Feature", properties: {PARCELID: p.geocode, ADDRESS: p.address, CITYSTATEZIP: p.csz}, geometry: p.shape};
@@ -202,6 +202,7 @@
   }
   function drawAll(){
     shapeLayer.clearLayers(); dotLayer.clearLayers(); markLayer.clearLayers();
+    C.trackedChanged();
     if(!cur) return;
     Object.keys(cur.parcels).forEach(function(k){
       var p = cur.parcels[k];
@@ -1058,7 +1059,7 @@
     try{ localStorage.setItem("mtmatrix.trackOpen", open ? "1" : ""); }catch(e){}
     document.getElementById("trackBtn").classList.toggle("primary", open);
     if(open){ shapeLayer.addTo(map); selectSet(null); }    // always start at the list of sets
-    else { map.removeLayer(shapeLayer); closeCard(); flush(); syncRows(); C.refreshList(); C.setHint("Click, box, or draw a polygon to add parcels"); }
+    else { map.removeLayer(shapeLayer); C.trackedChanged(); closeCard(); flush(); syncRows(); C.refreshList(); C.setHint("Click, box, or draw a polygon to add parcels"); }
     layerVisibility(); renderPanel(); updateHint();
   }
   document.getElementById("trackBtn").addEventListener("click", function(){ setOpen(!open); });
@@ -1067,6 +1068,8 @@
   // ---------- Hooks for index.html ----------
   window.MTTrack = {
     active: function(){ return open && !!cur; },
+    // Is this parcel (norm'd geocode) drawn by the open set right now?
+    draws: function(k){ return !!(open && cur && cur.parcels[k] && cur.parcels[k].shape); },
     lvOf: function(g){ return lvOf(norm(g)); },
     parcelClick: parcelClick,
     parcelRightClick: function(feat){ openCard(feat); },
