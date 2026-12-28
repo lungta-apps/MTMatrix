@@ -68,7 +68,9 @@ The public Cadastral API shows the **currently published tax year** and refreshe
 - **January to about June/July:** matches what DOR is working on.
 - **About July to December:** DOR is working the *next* year, which stays invisible here until the January roll. Only corrections and appeals to the published year show up.
 
-In fall 2026, DOR is on 2027 and MTMatrix shows 2026. Parcel shapes follow the slower monthly MSDI cadastral update.
+In fall 2026, DOR is on 2027 and MTMatrix shows 2026.
+
+**The new year appears by itself.** The Tax year menu lists the years Montana has released (`/api/tax-years`, re-checked hourly), with the newest as the default. There is no fixed release day, and Montana keeps about three years, so the oldest one drops off. While the newest year is selected, a parcel that has no record in it yet loads its latest earlier year, tagged e.g. "2026 data". Parcel shapes follow the slower monthly MSDI cadastral update.
 
 ---
 
@@ -114,6 +116,7 @@ Leaflet 1.9.4 and SheetJS 0.18.5 (cdnjs); MapLibre GL 5.24.0 and @maplibre/mapli
 | Route | What it does | Source |
 |---|---|---|
 | `GET /api/slice?geocode=&taxYear=` | One property: summary, dwelling details + depreciation ratings, appraisal history (total value per year), the unified feature list, `land` (Market Land + Ag/Forest items, `/MarketLand` + `/v1/AgForest`) and `owners` (`/v1/Properties/Owner`). `taxYear` is optional (defaults to the parcel's newest year). | cadastralapi |
+| `GET /api/tax-years` | Tax years Montana has released, newest first. Checks five sample parcels (`YEAR_PROBES`); a year counts once most of them have it | cadastralapi |
 | `GET /api/parcel?geocode=` | One parcel's shape as GeoJSON | ArcGIS |
 | `GET /api/parcels?bbox=w,s,e,n` | All parcel shapes in the map view (simplified), with `ADDRESS` / `CITYSTATEZIP` when on file | ArcGIS |
 | `GET /api/address?q=` | Address → matching parcels (up to 25) | ArcGIS |

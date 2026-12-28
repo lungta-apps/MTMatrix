@@ -8,6 +8,7 @@
  *                             ->  Montana's ArcGIS parcel layers (shapes, address search; see PARCEL_SOURCES)
  *
  * Routes:
+ *   GET /api/tax-years                 the tax years Montana has released, newest first (fills the Tax year menu)
  *   GET /api/slice?geocode=&taxYear=   one property: summary, dwelling + depreciation, unified features[],
  *                                      appraisal history (total value per year), land (Market Land +
  *                                      Ag/Forest), owners
@@ -298,8 +299,54 @@ function countyTaxUrl(geocode, propertyId) {
 }
 
 // ---------------------------------------------------------------------------
+// TAX YEARS:  GET /api/tax-years  ->  { years: [2027, 2026, 2025] }
+// Montana releases a new tax year every January (no fixed day) and keeps about three. It has no "list
+// all years" call, only years per parcel, and single parcels can lack a year. So ask about a few
+// long-established parcels in different counties: a year counts as released once most of them have it.
+// ---------------------------------------------------------------------------
+const YEAR_PROBES = [
+  "03-1032-28-3-01-01-0000", // Yellowstone
+  "03062806211010000",       // Yellowstone
+  "04220020214010000",       // Missoula
+  "06139534101010000",       // Gallatin
+  "05188728104160000",       // Lewis and Clark
+];
+// Newest first. Montana's own order varies from parcel to parcel.
+function sortYears(list) {
+  return [...new Set((Array.isArray(list) ? list : []).map(Number).filter((y) => y > 1900))].sort((a, b) => b - a);
+}
+async function releasedTaxYears() {
+  const quiet = (p) => p.then((v) => v, () => null);
+  const answers = (await Promise.all(YEAR_PROBES.map(async (geocode) => {
+    const years = sortYears(await quiet(cadastralFetch("/v1/TaxYear", { geocode })));
+    return years.length ? { geocode, years } : null;
+  }))).filter(Boolean);
+  if (answers.length < 2) throw new Error("not enough answers from Montana");
+  const most = (n) => n > answers.length / 2;
+  const years = sortYears(answers.flatMap((a) => a.years)).filter((y) => most(answers.filter((a) => a.years.includes(y)).length));
+  // The newest year becomes the default, so also make sure its property records can really be opened.
+  if (years.length > 1) {
+    const recs = await Promise.all(answers.map((a) => quiet(cadastralFetch("/v1/Properties/Summary", { geocode: a.geocode, taxYear: years[0] }))));
+    if (!most(recs.filter((r) => r && r.geoCode).length)) years.shift();
+  }
+  if (!years.length) throw new Error("no tax years found");
+  return years;
+}
+app.get("/api/tax-years", async (req, res) => {
+  try {
+    const years = await releasedTaxYears();
+    res.set("Cache-Control", "public, max-age=0, s-maxage=3600"); // Vercel re-checks with Montana hourly
+    return res.json({ years });
+  } catch (err) {
+    return res.status(502).json({ error: `Couldn't get the tax years (${err.message}).` });
+  }
+});
+
+// ---------------------------------------------------------------------------
 // THE endpoint:  GET /api/slice?geocode=...&taxYear=...
 // Returns a normalized shape so the frontend never sees Montana's raw payload.
+// &fallback=1: if the parcel has no record for that year, use its newest earlier year instead
+// (property.taxYear says which year came back; the page labels it).
 // ---------------------------------------------------------------------------
 app.get("/api/slice", async (req, res) => {
   const geocode = cleanGeocode(req.query.geocode);
@@ -315,15 +362,22 @@ app.get("/api/slice", async (req, res) => {
     // 1) Resolve tax year (REQUIRED by the detail endpoints — no 'latest' default).
     let taxYear = req.query.taxYear;
     if (!taxYear) {
-      const years = await cadastralFetch("/v1/TaxYear", { geocode });
-      if (!Array.isArray(years) || years.length === 0) {
+      const years = sortYears(await cadastralFetch("/v1/TaxYear", { geocode }));
+      if (years.length === 0) {
         return res.status(404).json({ error: "No tax years found for that geocode. Check the number." });
       }
-      taxYear = years[0]; // newest-first
+      taxYear = years[0];
     }
 
     // 2) Summary — property type, address, and which detail endpoints have data.
-    const summary = await cadastralFetch("/v1/Properties/Summary", { geocode, taxYear });
+    let summary = await cadastralFetch("/v1/Properties/Summary", { geocode, taxYear });
+    if ((!summary || !summary.geoCode) && req.query.fallback === "1") {
+      const earlier = sortYears(await cadastralFetch("/v1/TaxYear", { geocode })).filter((y) => y < Number(taxYear));
+      if (earlier.length) {
+        taxYear = earlier[0];
+        summary = await cadastralFetch("/v1/Properties/Summary", { geocode, taxYear });
+      }
+    }
     if (!summary || !summary.geoCode) {
       return res.status(404).json({ error: "No property details found for that geocode and tax year. If the parcel was split recently, the state may not have added its details yet." });
     }
@@ -432,7 +486,8 @@ app.get("/api/slice", async (req, res) => {
 // owner on the parcel, not just the primary one), so we filter its results here:
 // keep only parcels whose PRIMARY owner equals the name, ignoring capitalization,
 // commas/periods and extra spaces. countyId = the geocode's 2-digit county prefix
-// (03 = Yellowstone, 56 = Lincoln). One county per search.
+// (03 = Yellowstone, 56 = Lincoln). One county per search. &fallback=1: no match in that tax year ->
+// look in the year before (a newly released year can still be filling in).
 // ===========================================================================
 app.get("/api/owner-search", async (req, res) => {
   const name = String(req.query.name || "").replace(/\s+/g, " ").trim();
@@ -457,7 +512,7 @@ app.get("/api/owner-search", async (req, res) => {
       }));
   };
 
-  try {
+  const search = async (taxYear) => {
     // 1) Ask Montana for the name as typed.
     let matches = exact(await cadastralFetch("/v1/Properties/Search", { countyId, taxYear, ownerName: name }));
     // 2) Punctuation is stored inconsistently ("KRAUS, RICINDA L" in one county, "KRAUS KENNETH" in
@@ -472,6 +527,12 @@ app.get("/api/owner-search", async (req, res) => {
         }
       }
     }
+    return matches;
+  };
+
+  try {
+    let matches = await search(taxYear);
+    if (!matches.length && taxYear && req.query.fallback === "1") matches = await search(String(taxYear - 1));
     matches.sort((a, b) => (a.address || "~").localeCompare(b.address || "~") || a.geocode.localeCompare(b.geocode));
     return res.json({ matches, count: matches.length, countyId });
   } catch (err) {

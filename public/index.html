@@ -136,6 +136,9 @@
   .addr small{display:block;color:var(--text-muted);font-weight:400;font-size:11px;margin-top:2px}
   .addr small.av{font-family:var(--font-mono);color:var(--text-body);font-size:10.5px;margin-top:4px}
   .addr small.av span{display:block;white-space:nowrap;line-height:1.5}
+  .yr{display:inline-block;width:fit-content;margin-top:5px;padding:1px 6px;border-radius:5px;background:rgba(242,163,58,.14);border:1px solid rgba(242,163,58,.4);
+    color:#f6c27a;font:600 10.5px var(--font-mono);white-space:nowrap}
+  .mtable .yr{margin:0 0 0 7px}
   .taxlink{display:block;width:fit-content;margin-top:6px;font:500 12px var(--font-core);color:var(--cyan-300);text-decoration:none}
   .taxlink:hover{text-decoration:underline}
   .addr small.lv{display:inline-block;margin-top:5px;padding:1px 6px;border-radius:5px;background:rgba(242,163,58,.14);border:1px solid rgba(242,163,58,.4);
@@ -1115,7 +1118,7 @@
       var typeTxt=activeTab==="land" ? (r.property.landType||r.property.propertyType) : r.property.propertyType;
       var body=activeTab==="land" ? landHtml(r) : activeTab==="owner" ? ownerHtml(r) : featuresHtml(r.features);
       html+='<tr data-g="'+esc(g)+'"'+(focusG===g?' class="rowfocus"':'')+'>'
-        +'<td class="addr">'+esc(r.property.address)+'<small>'+esc(r.property.cityStateZip)+'</small>'+lvLine(g)+apprLine(r)+'</td>'
+        +'<td class="addr">'+esc(r.property.address)+'<small>'+esc(r.property.cityStateZip)+'</small>'+yearTag(r)+lvLine(g)+apprLine(r)+'</td>'
         +'<td class="geo">'+locBtn(g)+esc(r.property.geocode)+taxLink(r)+'</td>'
         +'<td><span class="chip '+typeCls(typeTxt)+(activeTab==="land"?' wrap':'')+'">'+esc(typeTxt)+'</span></td>'
         +'<td>'+body+'</td>'
@@ -1170,16 +1173,40 @@
     btn.innerHTML = on ? '<span class="spinner"></span> Looking up…' : '<svg class="icon"><use href="#ic-search"/></svg> Look up';
   }
 
+  // ---------- Tax year menu ----------
+  // Montana releases a new tax year each January. The menu lists the years the server finds, newest first and
+  // chosen by default, so a new year shows up without a code change. The years in the HTML are only a stand-in.
+  var yearPicked=false;
+  $("taxyear").addEventListener("change",function(){ yearPicked=true; render(); });   // render: year tags depend on it
+  function setYears(years){
+    var sel=$("taxyear"), was=sel.value;
+    sel.innerHTML=years.map(function(y){ return '<option>'+esc(y)+'</option>'; }).join("");
+    if(yearPicked && years.indexOf(+was)>=0) sel.value=was; else sel.selectedIndex=0;
+    if(rows.length && sel.value!==was) render();
+  }
+  // Lookups wait for this so they don't use an old default; if Montana is slow they go ahead after 6 seconds.
+  var yearsReady=Promise.race([
+    fetch("/api/tax-years").then(function(r){ return r.json(); }).then(function(d){ if(d && d.years && d.years.length) setYears(d.years); }).catch(function(){}),
+    new Promise(function(ok){ setTimeout(ok,6000); })
+  ]);
+  // The newest year may not have every parcel yet, so there the server may answer with an earlier year (tagged by
+  // yearTag). A year someone picked from further down the menu is taken literally.
+  function yearQuery(){ var s=$("taxyear"); return "&taxYear="+encodeURIComponent(s.value)+(s.selectedIndex===0?"&fallback=1":""); }
+  function yearTag(r){
+    var y=r.property.taxYear;
+    return (y && String(y)!==$("taxyear").value) ? '<span class="yr" title="These details are from tax year '+esc(y)+', not the year chosen in the Tax year menu">'+esc(y)+' data</span>' : '';
+  }
+
   async function addProperty(geocode, fly){
     geocode=String(geocode||"").trim();
     if(!geocode){ showToast("Enter a geocode first"); return; }
     if(rows.some(function(r){return norm(r.property.geocode)===norm(geocode);})){
       showToast("Already in the list"); if(fly) flyToGeocode(geocode); return;
     }
-    var taxYear=$("taxyear").value;
     lastError=null; setLoading(true);
     try{
-      var res=await fetch("/api/slice?geocode="+encodeURIComponent(geocode)+"&taxYear="+encodeURIComponent(taxYear));
+      await yearsReady;
+      var res=await fetch("/api/slice?geocode="+encodeURIComponent(geocode)+yearQuery());
       var data=await res.json();
       if(!res.ok){ lastError=data.error||("Lookup failed ("+res.status+")"); render(); return; }
       rows.unshift(data);
@@ -1280,13 +1307,14 @@
     if(!fresh.length){ if(!opts.quiet) showToast("Those parcels are already in the list"); if(opts.fit) fitToListed(pids); return []; }
     var CAP=opts.cap||50;
     if(fresh.length>CAP){ showToast((opts.quiet?"":"Selected "+fresh.length+" — ")+"loading the first "+CAP+(opts.quiet?" of "+fresh.length+" into Properties":"")); fresh=fresh.slice(0,CAP); }
-    var taxYear=$("taxyear").value, added=0, i=0, got=[];
     setHint("Loading "+fresh.length+" parcels…");
+    await yearsReady;
+    var yq=yearQuery(), added=0, i=0, got=[];
     async function worker(){
       while(i<fresh.length){
         var pid=fresh[i++];
         try{
-          var res=await fetch("/api/slice?geocode="+encodeURIComponent(pid)+"&taxYear="+encodeURIComponent(taxYear));
+          var res=await fetch("/api/slice?geocode="+encodeURIComponent(pid)+yq);
           var data=await res.json();
           // (checked again: the same parcel may have been added some other way while this one was loading)
           if(res.ok && !rows.some(function(r){ return norm(r.property.geocode)===norm(pid); })){ rows.unshift(data); added++; got.push(pid); }
@@ -1322,7 +1350,8 @@
     var cid=$("county").value, cname=COUNTIES[cid]||cid;
     setLoading(true); lastError=null;
     try{
-      var res=await fetch("/api/owner-search?name="+encodeURIComponent(name)+"&countyId="+encodeURIComponent(cid)+"&taxYear="+encodeURIComponent($("taxyear").value));
+      await yearsReady;
+      var res=await fetch("/api/owner-search?name="+encodeURIComponent(name)+"&countyId="+encodeURIComponent(cid)+yearQuery());
       var data=await res.json();
       if(!res.ok){ lastError=data.error||("Owner search failed ("+res.status+")"); render(); return; }
       var m=data.matches||[];
@@ -1597,7 +1626,7 @@
     h+='</tr></thead><tbody>';
     mRows().forEach(function(r){
       var g=norm(r.property.geocode), trc=((marked[g]?"rowsel ":"")+(focusG===g?"rowfocus":"")).trim();
-      h+='<tr data-g="'+esc(g)+'"'+(trc?' class="'+trc+'"':'')+'><td class="addr lft">'+locBtn(g)+esc(r.property.address)+'</td>';
+      h+='<tr data-g="'+esc(g)+'"'+(trc?' class="'+trc+'"':'')+'><td class="addr lft">'+locBtn(g)+esc(r.property.address)+yearTag(r)+'</td>';
       cols.forEach(function(c){
         h+='<td class="'+(c.num?'num':'lft')+(c.geo?' geo':'')+'">'+c.lines(r).map(esc).join("<br>")+'</td>';
       });
@@ -1786,7 +1815,7 @@
       var trc=(marked[g]?"rowsel ":"")+(focusG===g?"rowfocus":"");
       // Row count: how many switched-on columns flag this property.
       var nd=0; Object.keys(diff).forEach(function(k){ if(diffOn[k] && diff[k].flags[i]) nd++; });
-      h+='<tr data-g="'+esc(g)+'"'+(trc.trim()?' class="'+trc.trim()+'"':'')+'><td class="addr lft">'+locBtn(g)+esc(r.property.address)
+      h+='<tr data-g="'+esc(g)+'"'+(trc.trim()?' class="'+trc.trim()+'"':'')+'><td class="addr lft">'+locBtn(g)+esc(r.property.address)+yearTag(r)
         +(nd?'<span class="dcount" title="'+nd+' column'+(nd===1?'':'s')+' differ from most properties">'+nd+'</span>':'')+'</td>';
       if(showGeo) h+='<td class="lft geo">'+esc(r.property.geocode)+'</td>';
       if(showType) h+='<td class="lft"><span class="chip '+typeCls(r.property.propertyType)+'">'+esc(r.property.propertyType)+'</span></td>';
