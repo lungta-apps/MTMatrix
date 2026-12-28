@@ -6,12 +6,12 @@
 .trk-card{top:12px;left:58px;width:300px;max-height:calc(100% - 64px);padding:12px 14px 14px}
 
 .trk-head{display:flex;align-items:center;gap:8px;margin-bottom:6px}
-/* The panel's header is its drag handle. */
-.trk-panel .trk-head{cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none}
-.trk-panel.dragging,.trk-panel.dragging .trk-head{cursor:grabbing}
-.trk-panel.dragging{box-shadow:var(--shadow-panel),0 0 0 1px var(--cyan-400)}
+/* The panel's and the card's headers are their drag handles. */
+.trk-panel .trk-head,.trk-card-head{cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none}
+.trk-panel.dragging,.trk-panel.dragging .trk-head,.trk-card.dragging,.trk-card.dragging .trk-card-head{cursor:grabbing}
+.trk-panel.dragging,.trk-card.dragging{box-shadow:var(--shadow-panel),0 0 0 1px var(--cyan-400)}
 .trk-grip{flex:none;margin:0 -2px 0 -4px;color:var(--text-muted);font-size:14px;line-height:1;letter-spacing:-1px}
-.trk-panel .trk-head:hover .trk-grip{color:var(--cyan-300)}
+.trk-panel .trk-head:hover .trk-grip,.trk-card-head:hover .trk-grip{color:var(--cyan-300)}
 .trk-title{font:600 10px var(--font-mono);letter-spacing:.14em;text-transform:uppercase;color:var(--cyan-300)}
 .trk-head select{flex:1 1 auto;min-width:0;padding:6px 28px 6px 10px;font-size:12.5px}
 .trk-x{flex:none;width:24px;height:24px;padding:0;border:0;border-radius:6px;background:transparent;color:var(--text-muted);font:500 18px/24px var(--font-core);cursor:pointer}
@@ -71,8 +71,12 @@
 .trk-check{display:flex;align-items:center;gap:7px;margin-top:12px;color:var(--text-body);cursor:pointer}
 .trk-check input{accent-color:var(--cyan-400)}
 
-.trk-card-head{display:flex;align-items:flex-start;gap:8px}
+/* Pinned while the card scrolls, so it can always be moved or closed. */
+.trk-card-head{display:flex;align-items:flex-start;gap:8px;position:sticky;top:-12px;z-index:1;margin:-12px -14px 0;padding:12px 14px 6px;background:rgb(10,16,29)}
+.trk-card{scroll-padding-top:84px}
 .trk-card-title{flex:1 1 auto;min-width:0}
+.trk-card-head .trk-grip{margin-top:3px}
+.trk-card-head .trk-geo{width:fit-content;cursor:text;user-select:text;-webkit-user-select:text}
 .trk-addr{color:var(--text-primary);font-weight:700;font-size:13.5px}
 .trk-geo{font-family:var(--font-mono);font-size:11px;color:var(--cyan-200);margin-top:2px}
 .trk-status-row{display:flex;align-items:center;gap:8px}

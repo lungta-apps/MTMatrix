@@ -359,7 +359,7 @@
     var p = cur.parcels[cardKey], f = cardFeature;
     var addr = (p && p.address) || f.properties.ADDRESS || "", csz = (p && p.csz) || f.properties.CITYSTATEZIP || "";
     var geo = (p && p.geocode) || f.properties.PARCELID;
-    var h = '<div class="trk-card-head"><div class="trk-card-title">'
+    var h = '<div class="trk-card-head" title="Drag to move · double-click to put it back"><span class="trk-grip" aria-hidden="true">⠿</span><div class="trk-card-title">'
       + '<div class="trk-addr">' + (addr ? esc(addr) : '<span class="trk-muted">No address on file</span>') + '</div>'
       + (csz ? '<div class="trk-muted">' + esc(csz) + '</div>' : '')
       + '<div class="trk-geo">' + esc(geo) + '</div></div>'
@@ -367,7 +367,7 @@
     if(!p){
       h += '<p class="trk-muted trk-out">This parcel isn’t in “' + esc(cur.name) + '”.</p>'
         + '<div class="trk-row"><button class="btn primary trk-small" data-k="addone">Add it to this set</button></div>';
-      el.innerHTML = h; el.hidden = false; return;
+      el.innerHTML = h; el.hidden = false; placeCard(); return;
     }
     var status = p.status, sl = legendById(status);
     h += '<label class="trk-lbl" for="trkStatus">Color</label><div class="trk-status-row">'
@@ -411,7 +411,7 @@
       }).join("") + '</ul>';
     }
     h += '<div class="trk-row end"><button class="trk-link" data-k="untrack">Remove from this set</button></div>';
-    el.innerHTML = h; el.hidden = false;
+    el.innerHTML = h; el.hidden = false; placeCard();
   }
   function addNote(){
     var p = cur && cur.parcels[cardKey];
@@ -612,48 +612,53 @@
     el.innerHTML = h; el.hidden = false; placePanel();
   }
 
-  // ---------- Movable panel ----------
-  // Drag the panel by its header to get it out of the way; it stays inside the map and remembers where it was put
-  // (in this browser). Double-click the header to put it back in the top-right corner. Dragged low, it shrinks
-  // (scrolls) so at least the header stays on the map.
-  var POS_KEY = "mtmatrix.trackPanelPos", panelPos = null;
-  try{ panelPos = JSON.parse(localStorage.getItem(POS_KEY)); }catch(e){}
-  if(!panelPos || !isFinite(panelPos.x) || !isFinite(panelPos.y)) panelPos = null;
-  function placePanel(){
-    var el = document.getElementById("trkPanel"), wrap = el.parentNode;
-    if(el.hidden || !panelPos){ el.style.left = el.style.right = el.style.top = el.style.maxHeight = ""; return; }
-    var W = wrap.clientWidth, H = wrap.clientHeight, head = el.querySelector(".trk-head");
-    var keep = (head ? head.offsetHeight : 30) + 24;   // header + a little padding always stay on the map
-    var x = Math.max(0, Math.min(panelPos.x, W - el.offsetWidth));
-    var y = Math.max(0, Math.min(panelPos.y, H - keep));
-    el.style.left = x + "px"; el.style.right = "auto"; el.style.top = y + "px";
-    el.style.maxHeight = Math.max(keep, H - y - 12) + "px";
-  }
-  (function movePanel(){
-    var el = document.getElementById("trkPanel");
-    function onHandle(t){ return t.closest(".trk-head") && !t.closest("button,input,select,textarea,a"); }
+  // ---------- Movable panel + parcel card ----------
+  // Drag either one by its header to get it out of the way; it stays inside the map and remembers where it was put
+  // (in this browser). Double-click the header to put it back in its usual corner. Dragged low, it shrinks
+  // (scrolls) so at least the header (or minShow pixels of it) stays on the map. Returns the function that puts it in place after a render.
+  function movable(id, headSel, posKey, minShow){
+    var el = document.getElementById(id), wrap = el.parentNode, pos = null;
+    try{ pos = JSON.parse(localStorage.getItem(posKey)); }catch(e){}
+    if(!pos || !isFinite(pos.x) || !isFinite(pos.y)) pos = null;
+    function place(){
+      if(el.hidden || !pos){ el.style.left = el.style.right = el.style.top = el.style.bottom = el.style.maxHeight = ""; return; }
+      var W = wrap.clientWidth, H = wrap.clientHeight, head = el.querySelector(headSel);
+      var keep = (head ? head.offsetHeight : 30) + 24;   // header + a little padding always stay on the map
+      if(minShow) keep = Math.max(keep, Math.min(minShow, el.scrollHeight + 14));
+      var x = Math.max(0, Math.min(pos.x, W - el.offsetWidth));
+      var y = Math.max(0, Math.min(pos.y, H - keep));
+      el.style.left = x + "px"; el.style.right = el.style.bottom = "auto"; el.style.top = y + "px";
+      el.style.maxHeight = Math.max(keep, H - y - 12) + "px";
+    }
+    // The geocode is left out so it can still be selected and copied.
+    function onHandle(t){ return t.closest(headSel) && !t.closest("button,input,select,textarea,a,.trk-geo"); }
+    var onHead = false;   // did the last press land on the header? (captured clicks report el itself as their target)
     el.addEventListener("pointerdown", function(e){
-      if(e.button !== 0 || !onHandle(e.target)) return;
+      onHead = e.button === 0 && !!onHandle(e.target);
+      if(!onHead) return;
       e.preventDefault(); e.stopPropagation();
       var sx = e.clientX, sy = e.clientY, ox = el.offsetLeft, oy = el.offsetTop;
       el.setPointerCapture(e.pointerId); el.classList.add("dragging");
-      function move(ev){ panelPos = {x: ox + ev.clientX - sx, y: oy + ev.clientY - sy}; placePanel(); }
+      function move(ev){ pos = {x: ox + ev.clientX - sx, y: oy + ev.clientY - sy}; place(); }
       function up(){
         el.removeEventListener("pointermove", move); el.removeEventListener("pointerup", up); el.removeEventListener("pointercancel", up);
         el.classList.remove("dragging");
-        if(panelPos){ panelPos = {x: el.offsetLeft, y: el.offsetTop}; try{ localStorage.setItem(POS_KEY, JSON.stringify(panelPos)); }catch(err){} }
+        if(pos && !el.hidden){ pos = {x: el.offsetLeft, y: el.offsetTop}; try{ localStorage.setItem(posKey, JSON.stringify(pos)); }catch(err){} }
       }
       el.addEventListener("pointermove", move); el.addEventListener("pointerup", up); el.addEventListener("pointercancel", up);
     });
-    el.addEventListener("dblclick", function(e){
-      if(!onHandle(e.target)) return;
-      panelPos = null; try{ localStorage.removeItem(POS_KEY); }catch(err){}
-      placePanel();
+    el.addEventListener("dblclick", function(){
+      if(!onHead) return;
+      pos = null; try{ localStorage.removeItem(posKey); }catch(err){}
+      place();
     });
     // Keep it on the map when the map gets smaller (window resize, or dragging the map | Properties divider).
-    if(window.ResizeObserver) new ResizeObserver(placePanel).observe(el.parentNode);
-    else window.addEventListener("resize", placePanel);
-  })();
+    if(window.ResizeObserver) new ResizeObserver(place).observe(wrap);
+    else window.addEventListener("resize", place);
+    return place;
+  }
+  var placePanel = movable("trkPanel", ".trk-head", "mtmatrix.trackPanelPos");
+  var placeCard = movable("trkCard", ".trk-card-head", "mtmatrix.trackCardPos", 200);
   function setBrush(b){ brush = b; renderPanel(); updateHint(); }
   function promptName(msg, def){
     var n = prompt(msg, def || "");
