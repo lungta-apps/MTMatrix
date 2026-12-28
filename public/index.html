@@ -3,6 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<!-- Already a dark page: keep Dark Reader and the browser's own forced dark mode from recoloring it (they turned white parcels black). -->
+<meta name="color-scheme" content="dark">
+<meta name="darkreader-lock">
 <title>MTMatrix</title>
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.0/dist/maplibre-gl.css">
@@ -2012,7 +2015,7 @@
   function popDoc(){
     var css=Array.prototype.map.call(document.querySelectorAll("style"),function(s){ return s.textContent; }).join("\n");
     var sprite=document.getElementById("ic-map").closest("svg").outerHTML;
-    return '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+    return '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="color-scheme" content="dark"><meta name="darkreader-lock">'
       +'<meta name="viewport" content="width=device-width,initial-scale=1">'
       +'<title>MTMatrix — '+esc(TABS[tableMode])+'</title><style>'+css+'\n'+POP_CSS+'</style></head><body class="pop">'+sprite
       +'<div class="pop-app"><div class="modal-head">'
