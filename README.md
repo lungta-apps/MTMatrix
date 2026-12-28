@@ -82,8 +82,10 @@ browser (public/index.html)
    ▼
 MTMatrix server (server.js, Express)
    ├──► https://svc.mt.gov/msl/cadastralapi/api          appraisal detail
+   ├──► https://services.arcgis.com/qnjIrwR8z5Izc0ij/arcgis/rest/services/
+   │        Cadastral_Application_Support/FeatureServer/5  parcel shapes + address search
    └──► https://gisservice.mt.gov/arcgis/rest/services/
-            msdi_cadastral_map_v1/MapServer/1             parcel shapes + address search
+            msdi_cadastral_map_v1/MapServer/1             backup for the one above
 ```
 
 The server reshapes Montana's responses into one stable format, so if Montana's (unofficial, undocumented) API changes, only `server.js` needs fixing.
@@ -181,6 +183,7 @@ Other useful test parcels:
 - **Not an official API.** `cadastralapi` backs the state's own web page and can change without notice. The code tolerates missing fields and empty lists; keep it that way.
 - **Be a good citizen.** Results are cached for 5 minutes and area selections are capped at 50 parcels.
 - **Geocode formats are mixed.** Parcels added from the map or address search use the ArcGIS hyphen-less form (`03103332101220000`); typed geocodes keep hyphens.
+- **Two copies of the parcel map.** The state publishes the parcel layer twice. MTMatrix uses the copy the official cadastral website draws, because recent splits show up there sooner; if it fails, the server uses `msdi_cadastral_map_v1` for a minute, then tries the main one again (`PARCEL_SOURCES` in `server.js`). A newly split lot can be on the map before the state has any details for it.
 - **Address search is ArcGIS only.** `cadastralapi` has no address search.
 - **Map building footprints** on the OpenFreeMap basemap come from OpenStreetMap and can be missing in places; switch basemaps if so.
 - **Multi-part condo parcels** are matched by the center of their drawn shape, which is occasionally off.

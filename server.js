@@ -5,7 +5,7 @@
  * CANNOT call Montana directly (no CORS headers), so every request goes:
  *
  *   browser  ->  this server  ->  https://svc.mt.gov/msl/cadastralapi   (appraisal detail)
- *                             ->  gisservice.mt.gov ArcGIS parcels layer (shapes, address search)
+ *                             ->  Montana's ArcGIS parcel layers (shapes, address search; see PARCEL_SOURCES)
  *
  * Routes:
  *   GET /api/slice?geocode=&taxYear=   one property: summary, dwelling + depreciation, unified features[],
@@ -316,7 +316,7 @@ app.get("/api/slice", async (req, res) => {
     // 2) Summary — property type, address, and which detail endpoints have data.
     const summary = await cadastralFetch("/v1/Properties/Summary", { geocode, taxYear });
     if (!summary || !summary.geoCode) {
-      return res.status(404).json({ error: "No property found for that geocode and tax year." });
+      return res.status(404).json({ error: "No property details found for that geocode and tax year. If the parcel was split recently, the state may not have added its details yet." });
     }
 
     const property = {
@@ -476,19 +476,36 @@ app.get("/api/owner-search", async (req, res) => {
 });
 
 // ===========================================================================
-// MAP: parcel geometry from Montana's public ArcGIS parcels layer.
-// cadastralapi has NO geometry; this is the same layer the old GeocodeApp used.
-// (gisservicemt.gov now redirects to gisservice.mt.gov.)
+// MAP: parcel geometry from Montana's public ArcGIS parcel layers (cadastralapi has NO geometry).
+// The state publishes two copies with the same fields:
+//   1. the one the official cadastral website draws (svc.mt.gov/msl/cadastral). Updated sooner, so recent
+//      splits show up; this is the one we use.
+//   2. msdi_cadastral_map_v1, which can lag behind it. Only used when the first one fails.
 // ===========================================================================
-// MT State Library moved its GIS services in 2026: the old gisservicemt.gov /
-// MSDI_Framework/Parcels path now serves a "Services Have Moved" HTML page.
-// Parcels are layer 1 of msdi_cadastral_map_v1 (field is still PARCELID).
-// Confirmed against the Nov-2025 working copy of GeocodeApp.
-const ARCGIS_QUERY =
-  "https://gisservice.mt.gov/arcgis/rest/services/msdi_cadastral_map_v1/MapServer/1/query";
+const PARCEL_SOURCES = [
+  { name: "cadastral website layer", timeoutMs: 10000,
+    url: "https://services.arcgis.com/qnjIrwR8z5Izc0ij/arcgis/rest/services/Cadastral_Application_Support/FeatureServer/5/query" },
+  { name: "msdi_cadastral_map_v1", timeoutMs: FETCH_TIMEOUT_MS,
+    url: "https://gisservice.mt.gov/arcgis/rest/services/msdi_cadastral_map_v1/MapServer/1/query" },
+];
+const SOURCE_PAUSE_MS = 60 * 1000;   // after the main source fails, go straight to the backup for a minute
+let mainPausedUntil = 0;
 
 async function arcgisFetch(params) {
-  const url = new URL(ARCGIS_QUERY);
+  const [main, backup] = PARCEL_SOURCES;
+  if (Date.now() >= mainPausedUntil) {
+    try {
+      return await queryParcels(main, params);
+    } catch (err) {
+      mainPausedUntil = Date.now() + SOURCE_PAUSE_MS;
+      console.warn(`Parcel source "${main.name}" failed (${err.message}); using "${backup.name}".`);
+    }
+  }
+  return queryParcels(backup, params);
+}
+
+async function queryParcels(source, params) {
+  const url = new URL(source.url);
   Object.entries(params).forEach(([k, v]) => url.searchParams.set(k, v));
   const key = url.toString();
   const hit = cache.get(key);
@@ -498,7 +515,7 @@ async function arcgisFetch(params) {
   // one short retry clears most of those.
   for (let attempt = 1; ; attempt++) {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+    const timer = setTimeout(() => controller.abort(), source.timeoutMs);
     try {
       const res = await fetch(url, { headers: { "User-Agent": USER_AGENT }, signal: controller.signal });
       if (!res.ok) { const e = new Error(`ArcGIS returned ${res.status}`); e.status = res.status; e.retry = res.status >= 500; throw e; }
