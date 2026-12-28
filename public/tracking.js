@@ -363,11 +363,12 @@
       + '<div class="trk-addr">' + (addr ? esc(addr) : '<span class="trk-muted">No address on file</span>') + '</div>'
       + (csz ? '<div class="trk-muted">' + esc(csz) + '</div>' : '')
       + '<div class="trk-geo">' + esc(geo) + '</div></div>'
-      + '<button class="trk-x" data-k="close" title="Close" aria-label="Close">&times;</button></div>';
+      + '<button class="trk-x" data-k="close" title="Close" aria-label="Close">&times;</button></div>'
+      + '<div id="trkTax" hidden></div>';
     if(!p){
       h += '<p class="trk-muted trk-out">This parcel isn’t in “' + esc(cur.name) + '”.</p>'
         + '<div class="trk-row"><button class="btn primary trk-small" data-k="addone">Add it to this set</button></div>';
-      el.innerHTML = h; el.hidden = false; placeCard(); return;
+      el.innerHTML = h; el.hidden = false; fillTax(geo); placeCard(); return;
     }
     var status = p.status, sl = legendById(status);
     h += '<label class="trk-lbl" for="trkStatus">Color</label><div class="trk-status-row">'
@@ -411,7 +412,22 @@
       }).join("") + '</ul>';
     }
     h += '<div class="trk-row end"><button class="trk-link" data-k="untrack">Remove from this set</button></div>';
-    el.innerHTML = h; el.hidden = false; placeCard();
+    el.innerHTML = h; el.hidden = false; fillTax(geo); placeCard();
+  }
+  // "County tax details" link on the card (Yellowstone County only). The address comes with the parcel's
+  // map shape, which isn't loaded yet when the map is zoomed out, so it may need a lookup first.
+  function fillTax(geo){
+    if(norm(geo).slice(0, 2) !== "03") return;
+    var key = cardKey;
+    function show(f){
+      var el = document.getElementById("trkTax"), u = f && f.properties && f.properties.TAXURL;
+      if(!u || !el || cardKey !== key) return;
+      el.innerHTML = '<a class="taxlink" href="' + esc(u) + '" target="_blank" rel="noopener" title="Open this parcel on Yellowstone County’s tax site">County tax details ↗</a>';
+      el.hidden = false; placeCard();
+    }
+    var f = C.loadedFeature(key);
+    if(f) show(f);
+    else Promise.resolve(C.shapeOf(geo)).then(function(fc){ show(fc && fc.features && fc.features[0]); }).catch(function(){});
   }
   function addNote(){
     var p = cur && cur.parcels[cardKey];

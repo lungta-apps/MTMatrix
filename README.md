@@ -183,6 +183,7 @@ Other useful test parcels:
 - **Not an official API.** `cadastralapi` backs the state's own web page and can change without notice. The code tolerates missing fields and empty lists; keep it that way.
 - **Be a good citizen.** Results are cached for 5 minutes and area selections are capped at 50 parcels.
 - **Geocode formats are mixed.** Parcels added from the map or address search use the ArcGIS hyphen-less form (`03103332101220000`); typed geocodes keep hyphens.
+- **County tax link.** Yellowstone parcels (geocode starting 03) link to the county's tax page, `csaprop.asp?propid=`. The county's ID is the same number as the state's property ID, so the server builds the address itself (`countyTaxUrl`) and never calls the county. New lots without a property ID get no link.
 - **Two copies of the parcel map.** The state publishes the parcel layer twice. MTMatrix uses the copy the official cadastral website draws, because recent splits show up there sooner; if it fails, the server uses `msdi_cadastral_map_v1` for a minute, then tries the main one again (`PARCEL_SOURCES` in `server.js`). A newly split lot can be on the map before the state has any details for it.
 - **Address search is ArcGIS only.** `cadastralapi` has no address search.
 - **Map building footprints** on the OpenFreeMap basemap come from OpenStreetMap and can be missing in places; switch basemaps if so.

@@ -136,6 +136,8 @@
   .addr small{display:block;color:var(--text-muted);font-weight:400;font-size:11px;margin-top:2px}
   .addr small.av{font-family:var(--font-mono);color:var(--text-body);font-size:10.5px;margin-top:4px}
   .addr small.av span{display:block;white-space:nowrap;line-height:1.5}
+  .taxlink{display:block;width:fit-content;margin-top:6px;font:500 12px var(--font-core);color:var(--cyan-300);text-decoration:none}
+  .taxlink:hover{text-decoration:underline}
   .addr small.lv{display:inline-block;margin-top:5px;padding:1px 6px;border-radius:5px;background:rgba(242,163,58,.14);border:1px solid rgba(242,163,58,.4);
     color:#f6c27a;font:600 10.5px var(--font-mono);white-space:nowrap}
   .geo{font-family:var(--font-mono);font-size:12px;color:var(--cyan-200);letter-spacing:.01em;white-space:nowrap}
@@ -1114,7 +1116,7 @@
       var body=activeTab==="land" ? landHtml(r) : activeTab==="owner" ? ownerHtml(r) : featuresHtml(r.features);
       html+='<tr data-g="'+esc(g)+'"'+(focusG===g?' class="rowfocus"':'')+'>'
         +'<td class="addr">'+esc(r.property.address)+'<small>'+esc(r.property.cityStateZip)+'</small>'+lvLine(g)+apprLine(r)+'</td>'
-        +'<td class="geo">'+locBtn(g)+esc(r.property.geocode)+'</td>'
+        +'<td class="geo">'+locBtn(g)+esc(r.property.geocode)+taxLink(r)+'</td>'
         +'<td><span class="chip '+typeCls(typeTxt)+(activeTab==="land"?' wrap':'')+'">'+esc(typeTxt)+'</span></td>'
         +'<td>'+body+'</td>'
         +'<td><button class="rm" data-rm="'+i+'" title="Remove"><svg class="icon"><use href="#ic-close"/></svg></button></td>'
@@ -1140,6 +1142,11 @@
     if(/improved|residential|dwelling/i.test(t)) return "res";
     return "other";
   }
+  // Yellowstone County's tax page (the server sends the address only for parcels that have one).
+  function taxLink(r){
+    var u=r.property.countyTaxUrl;
+    return u ? '<a class="taxlink" href="'+esc(u)+'" target="_blank" rel="noopener" title="Open this parcel on Yellowstone County\u2019s tax site">County tax details \u2197</a>' : '';
+  }
   function locBtn(g){ return '<button class="loc" data-loc="'+esc(g)+'" title="Show on map" aria-label="Show on map"><svg class="icon"><use href="#ic-target"/></svg></button>'; }
   function wire(){
     results.querySelectorAll("[data-rm]").forEach(function(b){
@@ -1151,7 +1158,7 @@
       tr.addEventListener("click",function(e){
         var pin=e.target.closest("[data-loc]");
         if(pin){ setFocus(pin.dataset.loc,{fly:true,from:"sidebar"}); return; }
-        if(e.target.closest("button")) return;
+        if(e.target.closest("button,a")) return;
         if(String(window.getSelection())) return;      // selecting text to copy shouldn't trigger
         if(focusG===tr.dataset.g) clearFocus();
         else setFocus(tr.dataset.g,{fly:true,from:"sidebar"});

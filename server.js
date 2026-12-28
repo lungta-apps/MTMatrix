@@ -288,6 +288,15 @@ function agForestFeatures(s) {
   return feats;
 }
 
+// Yellowstone County's tax page for a parcel. The county's property ID is the same number as the
+// state's (checked 2026-12-28), so no call to the county is needed. Null for other counties (geocode
+// not starting with 03) and for new lots the state hasn't given a property ID yet.
+function countyTaxUrl(geocode, propertyId) {
+  const id = Number(propertyId);
+  if (!/^03/.test(String(geocode || "")) || !Number.isInteger(id) || id <= 0) return null;
+  return `https://www.yellowstonecountymt.gov/treasurer/PropertySearch/csaprop.asp?propid=${id}`;
+}
+
 // ---------------------------------------------------------------------------
 // THE endpoint:  GET /api/slice?geocode=...&taxYear=...
 // Returns a normalized shape so the frontend never sees Montana's raw payload.
@@ -333,6 +342,7 @@ app.get("/api/slice", async (req, res) => {
         [txt(summary.category), txt(summary.subCategoryDescription) || txt(summary.subCategory)]
           .filter(Boolean)
           .join(", ") || null,
+      countyTaxUrl: countyTaxUrl(summary.geoCode, summary.propertyId),
     };
 
     // 3) Decide which detail endpoints to call from the Summary value fields,
@@ -542,6 +552,8 @@ function arcgisToGeoJSON(features) {
         // Street address rides along when the query asked for it (/api/parcels does, for parcel tracking).
         if (a.AddressLine1) props.ADDRESS = String(a.AddressLine1).trim();
         if (a.CityStateZip) props.CITYSTATEZIP = String(a.CityStateZip).trim();
+        const taxUrl = countyTaxUrl(props.PARCELID, a.PropertyID);
+        if (taxUrl) props.TAXURL = taxUrl;
         return { type: "Feature", properties: props, geometry: { type: "Polygon", coordinates: f.geometry.rings } };
       }),
   };
@@ -565,7 +577,7 @@ app.get("/api/parcel", async (req, res) => {
     try {
       const data = await arcgisFetch({
         where: `PARCELID='${v}'`,
-        outFields: "PARCELID",
+        outFields: "PARCELID,PropertyID",
         returnGeometry: "true",
         outSR: "4326",
         f: "json",
@@ -600,7 +612,7 @@ app.get("/api/parcels", async (req, res) => {
       geometryType: "esriGeometryEnvelope",
       inSR: "4326",
       spatialRel: "esriSpatialRelIntersects",
-      outFields: "PARCELID,AddressLine1,CityStateZip",
+      outFields: "PARCELID,PropertyID,AddressLine1,CityStateZip",
       returnGeometry: "true",
       outSR: "4326",
       maxAllowableOffset: String(maxOffset),
