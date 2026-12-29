@@ -683,6 +683,33 @@ app.get("/api/parcel", async (req, res) => {
   }
 });
 
+// Which of these parcels have state details yet?  GET /api/has-details?geocodes=a,b,c  (up to 100)
+// -> { parcels: { "<geocode>": { details: true|false, address, cityStateZip } } }; parcels not on the map are left out.
+// New lots sit on the parcel map with no tax year until the state adds their records. Only the main source is
+// asked: the backup lags behind it, so it could call a finished parcel blank.
+app.get("/api/has-details", async (req, res) => {
+  const list = [...new Set(String(req.query.geocodes || "").split(",").map(cleanGeocode).filter(Boolean)
+    .map((g) => g.replace(/-/g, "").toUpperCase()))].slice(0, 100);
+  if (!list.length) return res.status(400).json({ error: "No valid geocodes." });
+  try {
+    const data = await queryParcels(PARCEL_SOURCES[0], {
+      where: `PARCELID IN (${list.map((g) => `'${g}'`).join(",")})`,
+      outFields: "PARCELID,TaxYear,AddressLine1,CityStateZip",
+      returnGeometry: "false",
+      f: "json",
+    });
+    const parcels = {};
+    (data.features || []).forEach(({ attributes: a }) => {
+      const was = parcels[a.PARCELID];
+      if (was && was.details) return;   // a parcel drawn in several pieces: any piece with details counts
+      parcels[a.PARCELID] = { details: !!a.TaxYear, address: txt(a.AddressLine1) || "", cityStateZip: txt(a.CityStateZip) || "" };
+    });
+    return res.json({ parcels });
+  } catch (err) {
+    return res.status(err.status || 502).json({ error: `Details check failed (${err.message}).` });
+  }
+});
+
 // All parcels intersecting a map view. bbox = west,south,east,north (lng/lat).
 app.get("/api/parcels", async (req, res) => {
   const bbox = String(req.query.bbox || "").split(",").map(Number);

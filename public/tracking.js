@@ -93,7 +93,7 @@
   }
   var sets = [], cur = null;
   var brush = "notes";               // "notes" (open the card), a legend id (paint), "lab:<id>" (label), or "erase"
-  var open = false, cardKey = null, cardFeature = null;
+  var open = false, cardKey = null, cardFeature = null, cardFresh = null;
 
   function legendById(id){ return cur && cur.legend.filter(function(l){ return l.id === id; })[0] || null; }
   function labelById(id){ return cur && cur.labels.filter(function(l){ return l.id === id; })[0] || null; }
@@ -107,6 +107,7 @@
     closeCard(); drawAll(); renderPanel(); updateHint();
     fillShapes().then(function(){ if(zoom) zoomToSet(); });
     syncRows(); C.refreshList();   // LV dates in the sidebar come from the open set
+    checkDetails();
   }
   // LV date for the Properties sidebar: from the open set; with no set open, the most recent one in any set.
   function lvOf(k){
@@ -129,6 +130,7 @@
     autoRows = autoRows.filter(function(g){ return want[norm(g)]; });
     if(drop.length) C.removeMany(drop);
     if(!open || !cur) return;
+    noteRows();
     var have = {};
     selRows().forEach(function(r){ have[norm(r.property.geocode)] = true; });
     var missing = Object.keys(cur.parcels).filter(function(k){ return !have[k]; }).map(function(k){ return cur.parcels[k].geocode; });
@@ -136,8 +138,80 @@
     C.addMany(missing, {quiet: true}).then(function(got){
       autoRows = autoRows.concat(got || []);
       if(token !== rowsToken) syncRows();   // another set was opened (or tracking closed) while loading: tidy up
-      else updateHint();
+      else { noteRows(); updateHint(); }
     });
+  }
+
+  // ---------- Heads-up when the state adds a lot's details ----------
+  // New lots are tracked before the state has anything on them. p.wait says what we know about a parcel:
+  //   "none" = the state had no records for it at all, "map" = only the parcel map was still blank,
+  //   "done" = has details, nothing to wait for (missing = not checked yet, or it has an address already).
+  // When details arrive, p.fresh is set (the date we noticed) and the lot is flagged until its card is opened.
+  var DETAILS_EVERY = 5 * 60 * 1000, lastDetails = 0, checkingDetails = false;
+  function arrived(p){ p.wait = "done"; p.fresh = nowIso(); }
+  function freshKeys(s){ return Object.keys(s.parcels).filter(function(k){ return s.parcels[k].fresh; }); }
+  // changed: the sets that got new facts; n: how many lots just got their details.
+  function detailsNoted(changed, n){
+    changed.forEach(function(s){ save(s, true); });
+    if(!n) return;
+    if(cur && changed.indexOf(cur) >= 0) drawAll();
+    var el = document.getElementById("trkPanel");
+    if(open && !el.querySelector("input:focus:not([readonly])")) renderPanel();   // not while someone is typing a name
+    toast("The state added details for " + plural(n, "lot") + " you’re tracking");
+  }
+  // The open set's parcels as they load into Properties.
+  function noteRows(){
+    var n = 0, hit = false;
+    selRows().forEach(function(r){
+      var p = cur.parcels[norm(r.property.geocode)];
+      if(!p) return;
+      if(r.property.noDetails){ if(p.wait !== "none" && p.wait !== "done"){ p.wait = "none"; hit = true; } }
+      else if(p.wait === "none"){
+        arrived(p); n++; hit = true;
+        if(!p.address){ p.address = rowAddress(r); p.csz = r.property.cityStateZip || ""; }
+      }
+    });
+    if(hit) detailsNoted([cur], n);
+  }
+  // Every set's waiting lots, asked about together (100 per request), at most every few minutes.
+  function checkDetails(){
+    if(checkingDetails) return;
+    var want = {}, unknown = false;
+    sets.forEach(function(s){ Object.keys(s.parcels).forEach(function(k){
+      var p = s.parcels[k];
+      if(p.wait === "done" || (!p.wait && p.address)) return;
+      want[k] = true; if(!p.wait) unknown = true;
+    }); });
+    var keys = Object.keys(want);
+    if(!keys.length || (!unknown && Date.now() - lastDetails < DETAILS_EVERY)) return;
+    checkingDetails = true; lastDetails = Date.now();
+    var found = {}, chunks = [];
+    for(var i = 0; i < keys.length; i += 100) chunks.push(keys.slice(i, i + 100));
+    chunks.reduce(function(prev, c){
+      return prev.then(function(){ return fetch("/api/has-details?geocodes=" + encodeURIComponent(c.join(","))); })
+        .then(function(r){ return r.ok ? r.json() : {}; })
+        .then(function(d){ Object.keys(d.parcels || {}).forEach(function(k){ found[norm(k)] = d.parcels[k]; }); });
+    }, Promise.resolve()).catch(function(){}).then(function(){   // a failed check is simply tried again later
+      checkingDetails = false;
+      var changed = [], lots = {};
+      sets.forEach(function(s){
+        var hit = false;
+        Object.keys(s.parcels).forEach(function(k){
+          var p = s.parcels[k], f = found[k];
+          if(!f || !want[k] || p.wait === "done") return;
+          if(!f.details){ if(!p.wait){ p.wait = "map"; hit = true; } return; }
+          if(p.wait){ arrived(p); lots[k] = true; } else p.wait = "done";
+          if(!p.address && f.address){ p.address = f.address; p.csz = f.cityStateZip; }
+          hit = true;
+        });
+        if(hit) changed.push(s);
+      });
+      detailsNoted(changed, Object.keys(lots).length);
+    });
+  }
+  function clearFresh(keys){
+    keys.forEach(function(k){ delete cur.parcels[k].fresh; });
+    save(cur); drawAll(); renderPanel();
   }
 
   // ---------- Selected parcels (the Properties list) ----------
@@ -153,6 +227,7 @@
       var f = C.loadedFeature(k);
       s.parcels[k] = {geocode: r.property.geocode, address: rowAddress(r), csz: r.property.cityStateZip || "",
         status: null, labels: [], notes: [], history: [], shape: f ? f.geometry : null, added: nowIso()};
+      if(r.property.noDetails) s.parcels[k].wait = "none";
       n++;
     });
     return n;
@@ -189,11 +264,11 @@
   function featureOf(key, p){
     return {type: "Feature", properties: {PARCELID: p.geocode, ADDRESS: p.address, CITYSTATEZIP: p.csz}, geometry: p.shape};
   }
-  // The shape's north-east-most corner (a real vertex of its outline), for the note dot.
-  function cornerOf(geom){
+  // The shape's north-east-most corner (a real vertex of its outline), for the note dot. dir -1: south-west-most.
+  function cornerOf(geom, dir){
     var best = null, score = -Infinity, polys = geom.type === "Polygon" ? [geom.coordinates] : geom.type === "MultiPolygon" ? geom.coordinates : [];
     polys.forEach(function(poly){ (poly[0] || []).forEach(function(pt){
-      var s = pt[1] + 0.66 * pt[0];      // a degree of longitude is ~2/3 of a degree of latitude in Montana
+      var s = (dir || 1) * (pt[1] + 0.66 * pt[0]);      // a degree of longitude is ~2/3 of a degree of latitude in Montana
       if(s > score){ score = s; best = pt; }
     }); });
     return best ? L.latLng(best[1], best[0]) : null;
@@ -225,6 +300,9 @@
       var corner = p.notes.length ? cornerOf(p.shape) : null;
       if(corner) L.marker(corner, {interactive: false, keyboard: false,
         icon: L.divIcon({className: "trk-note-ic", iconSize: [8, 8], iconAnchor: [11, -3]})}).addTo(markLayer);
+      var low = p.fresh ? cornerOf(p.shape, -1) : null;   // new state details: a green dot in the opposite corner
+      if(low) L.marker(low, {interactive: false, keyboard: false,
+        icon: L.divIcon({className: "trk-note-ic trk-fresh-ic", iconSize: [8, 8], iconAnchor: [-3, 11]})}).addTo(markLayer);
     });
     layerVisibility();
   }
@@ -332,11 +410,13 @@
     if(!keyOf(feat)){ toast("This shape has no parcel ID on Montana's map, so it can't be tracked"); return; }
     cardKey = keyOf(feat); cardFeature = feat;
     var p = cur.parcels[cardKey]; if(p) refresh(p, feat);
+    if(cardFresh && cardFresh.key !== cardKey) cardFresh = null;
+    if(p && p.fresh){ cardFresh = {key: cardKey, at: p.fresh}; clearFresh([cardKey]); }   // opening the card = seen
     renderCard(); drawAll();
     if(p) setTimeout(function(){ var t = document.getElementById("trkNote"); if(t) t.focus(); }, 0);
   }
   function closeCard(){
-    var was = cardKey; cardKey = null; cardFeature = null;
+    var was = cardKey; cardKey = null; cardFeature = null; cardFresh = null;
     var el = document.getElementById("trkCard"); if(el) el.hidden = true;
     if(was) drawAll();
   }
@@ -372,6 +452,7 @@
         + '<div class="trk-row"><button class="btn primary trk-small" data-k="addone">Add it to this set</button></div>';
       el.innerHTML = h; el.hidden = false; fillTax(geo); placeCard(); return;
     }
+    if(cardFresh && cardFresh.key === cardKey) h += '<div class="trk-fresh">The state added details for this lot · noticed ' + esc(fmtDate(cardFresh.at)) + '</div>';
     var status = p.status, sl = legendById(status);
     h += '<label class="trk-lbl" for="trkStatus">Color</label><div class="trk-status-row">'
       + '<span class="trk-sw" style="background:' + esc(sl ? sl.color : BASE) + '"></span>'
@@ -452,7 +533,7 @@
         cur.parcels[cardKey] = {geocode: f.properties.PARCELID, address: f.properties.ADDRESS || "", csz: f.properties.CITYSTATEZIP || "",
           status: null, labels: [], notes: [], history: [], shape: f.geometry || null, added: nowIso()};
         refresh(cur.parcels[cardKey], f);
-        save(cur); drawAll(); renderPanel(); renderCard(); fillShapes();
+        save(cur); drawAll(); renderPanel(); renderCard(); fillShapes(); checkDetails();
       }
       else if(k === "lvtoday" && p) setLv(p, todayYmd());
       else if(k === "lvclear" && p) setLv(p, "");
@@ -580,8 +661,8 @@
       h += headOpen + '<span class="trk-title">Tracking sets</span><span class="trk-grow"></span>' + closeBtn + '</div>';
       if(sets.length){
         h += '<div class="trk-sets">' + sets.map(function(s){
-          var n = Object.keys(s.parcels).length;
-          return '<button class="trk-setbtn" data-open="' + esc(s.id) + '"><span class="trk-bl">' + esc(s.name) + '</span><span class="trk-n">' + n + '</span></button>';
+          var n = Object.keys(s.parcels).length, nf = freshKeys(s).length;
+          return '<button class="trk-setbtn" data-open="' + esc(s.id) + '"><span class="trk-bl">' + esc(s.name) + '</span>' + (nf ? '<span class="trk-newtag" title="Lots the state just added details for">' + nf + ' new</span>' : '') + '<span class="trk-n">' + n + '</span></button>';
         }).join("") + '</div>';
       } else h += '<p class="trk-muted trk-empty">No tracking sets yet.</p>';
       h += '<div class="trk-row"><button class="btn primary trk-small" data-k="newfromsel">+ New set' + (nSel ? ' from ' + plural(nSel, "selected parcel") : '') + '</button></div>';
@@ -593,6 +674,9 @@
         + '<button class="trk-link" data-k="rename">Rename</button><button class="trk-link" data-k="zoom">Zoom to set</button>'
         + '<button class="trk-link danger" data-k="delset">Delete set</button>'
         + '<span class="trk-muted trk-count">' + plural(c._total, "parcel") + '</span></div>';
+      var news = freshKeys(cur);
+      if(news.length) h += '<div class="trk-fresh"><div class="trk-fresh-head">New state details · ' + plural(news.length, "lot") + '<button class="trk-link" data-k="clearnew" title="Take the flags off these lots">Clear all</button></div><div class="trk-fresh-list">'
+        + news.map(function(k){ var p = cur.parcels[k]; return '<button class="trk-link" data-k="opennew" data-id="' + esc(k) + '" title="Show this lot and open its card">' + esc(p.address || p.geocode) + '</button>'; }).join("") + '</div></div>';
       h += '<div class="trk-lbl">Colors · click one, then click parcels</div><div class="trk-brushes">';
       h += '<button class="trk-brush' + (brush === "notes" ? " on" : "") + '" data-brush="notes"><span class="trk-ico">✎</span><span class="trk-bl">Notes — click a parcel to open it</span></button>';
       cur.legend.forEach(function(l){
@@ -704,6 +788,12 @@
         else if(k === "addsel") addSelectionToCur();
         else if(k === "rename" && cur){ var n = promptName("Rename this tracking set:", cur.name); if(n){ cur.name = n; save(cur); renderPanel(); } }
         else if(k === "zoom") zoomToSet();
+        else if(k === "clearnew" && cur) clearFresh(freshKeys(cur));
+        else if(k === "opennew" && cur && cur.parcels[b.dataset.id]){
+          var np = cur.parcels[b.dataset.id];
+          if(np.shape) map.fitBounds(L.geoJSON(np.shape).getBounds(), {maxZoom: 18});
+          openCard(featureOf(b.dataset.id, np));
+        }
         else if(k === "delset" && cur){
           var nP = Object.keys(cur.parcels).length;
           if(!confirm("Delete the tracking set “" + cur.name + "”" + (nP ? " and everything in it (" + plural(nP, "parcel") + ", notes and history)" : "") + "? This can’t be undone unless you have a backup.")) return;
@@ -1120,6 +1210,7 @@
     var ready = function(){
       var was = null; try{ was = localStorage.getItem("mtmatrix.trackOpen"); }catch(e){}
       if(was) setOpen(true); else C.refreshList();   // saved LV dates are loaded now
+      checkDetails();
     };
     var done = false, go = function(){ if(!done){ done = true; ready(); } };
     acctStart().then(go, go);

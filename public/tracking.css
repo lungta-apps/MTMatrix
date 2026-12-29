@@ -125,5 +125,11 @@
 .trk-lab-ic span{position:absolute;transform:translate(-50%,8px);white-space:nowrap;padding:1px 5px;border-radius:4px;
   background:rgba(3,6,12,.82);border:1px solid rgba(255,255,255,.4);color:#fff;font:700 10.5px var(--font-mono);letter-spacing:.04em;pointer-events:none}
 .trk-note-ic{border-radius:50%;background:#f2a33a;border:1.5px solid #03060c;box-shadow:0 0 0 1px rgba(255,255,255,.6);pointer-events:none}
+/* The state added details for a lot that had none: green dot on the map, tag in the list of sets, box in the panel / card. */
+.trk-fresh-ic{background:#4ed98a}
+.trk-newtag{flex:none;padding:1px 7px;border-radius:999px;background:rgba(78,217,138,.18);border:1px solid #4ed98a;color:#b8f5d1;font:700 10.5px var(--font-mono)}
+.trk-fresh{margin-top:8px;padding:7px 9px;border:1px solid rgba(78,217,138,.6);border-radius:9px;background:rgba(78,217,138,.1);font-size:12px}
+.trk-fresh-head{display:flex;justify-content:space-between;gap:8px;font-weight:600;color:#b8f5d1}
+.trk-fresh-list{display:flex;flex-direction:column;align-items:flex-start;gap:3px;margin-top:5px;max-height:120px;overflow:auto}
 
 @media (max-width:900px){.trk-panel{width:250px}.trk-card{left:12px;top:auto;bottom:48px;width:calc(100% - 24px);max-height:55%}}
