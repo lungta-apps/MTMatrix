@@ -41,6 +41,7 @@ Built for Montana DOR appraisers, not the general public.
 
 **Side panel**
 - Properties list with per-property measurements, a line of total appraised values by year, and an estimated-value total (a rough sum of feature costs, not an appraisal).
+- **Hide the panel:** the arrow on the divider between the map and the panel slides it off the screen and gives the map the room; the arrow at the right edge brings it back at the size it was. Remembered in the browser.
 - **Full-screen map:** the ⤢ button at the end of the map toolbar fills the screen with the map (toolbar, tracking panel and parcel card come along; the Properties sidebar is hidden). Esc or the button again comes back.
 - **Address numbers on the map:** zoomed in close (zoom 18+), each parcel shows its house number. A parcel with no address shows the short form of its geocode instead (`3-08-11` from `03-1032-29-3-08-11-0000`; the last four are added when they aren't `0000`).
 
