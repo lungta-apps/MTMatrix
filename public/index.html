@@ -866,6 +866,7 @@
   document.addEventListener("keydown",function(e){
     if(e.key!=="Escape" || !mapFull || document.fullscreenElement) return;
     if(tool!=="none" || document.querySelector(".modal:not([hidden])") || !$("trkCard").hidden) return;
+    if(window.MTTrack && MTTrack.painting()) return;   // lets go of the tracking color first
     setMapFull(false);
   });
 

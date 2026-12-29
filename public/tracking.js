@@ -811,7 +811,26 @@
   }
   var placePanel = movable("trkPanel", ".trk-head", "mtmatrix.trackPanelPos");
   var placeCard = movable("trkCard", ".trk-card-head", "mtmatrix.trackCardPos", 200);
-  function setBrush(b){ brush = b; renderPanel(); updateHint(); }
+  // Changed in place (no re-draw), so a double-click on a row still reaches it.
+  function setBrush(b){
+    brush = b;
+    document.querySelectorAll("#trkPanel .trk-brush").forEach(function(x){ x.classList.toggle("on", x.dataset.brush === b); });
+    updateHint();
+  }
+  // Let go of the picked color / label / eraser, so clicking a parcel opens its card again: Esc, a click on an empty
+  // spot of the map, or a click on the picked row (see wirePanel).
+  function painting(){ return open && !!cur && brush !== "notes"; }
+  var pressDrawing = false, escBusy = false;
+  map.on("mousedown", function(){ pressDrawing = C.drawing(); });   // the click that ends a Box isn't a click on the map
+  map.on("click", function(e){
+    var t = e.originalEvent && e.originalEvent.target;
+    if(!painting() || pressDrawing || C.drawing() || (t && t.closest && t.closest(".leaflet-interactive"))) return;
+    setBrush("notes");
+  });
+  // Before anything else handles the key: is Esc about to cancel a drawing or close a window instead?
+  document.addEventListener("keydown", function(e){
+    if(e.key === "Escape") escBusy = C.drawing() || !!cardKey || !!document.querySelector(".modal:not([hidden])");
+  }, true);
   function promptName(msg, def){
     var n = prompt(msg, def || "");
     n = n == null ? null : n.replace(/\s+/g, " ").trim();
@@ -828,6 +847,8 @@
   (function wirePanel(){
     var el = document.getElementById("trkPanel");
     L.DomEvent.disableClickPropagation(el); L.DomEvent.disableScrollPropagation(el);
+    var wasBrush = brush;   // the brush before this press (pressing on a name box already picks its row, see focusin)
+    el.addEventListener("pointerdown", function(){ wasBrush = brush; }, true);
     el.addEventListener("click", function(e){
       var b = e.target.closest("[data-k]");
       if(b){
@@ -892,7 +913,9 @@
       var so = e.target.closest("[data-open]");
       if(so){ brush = "notes"; selectSet(so.dataset.open, true); return; }
       var br = e.target.closest("[data-brush]");
-      if(br && !e.target.closest("input, .trk-drag") && Date.now() - dragEnded > 400) setBrush(br.dataset.brush);
+      if(!br || e.target.closest("input:not([readonly]), .trk-drag") || Date.now() - dragEnded <= 400) return;
+      // Clicking the picked row again lets go of it (not the second click of a double-click, which renames).
+      setBrush(wasBrush === br.dataset.brush && e.detail < 2 ? "notes" : br.dataset.brush);
     });
     // Names are plain text until double-clicked (a single click just picks the color / label as the brush).
     // Double-click anywhere on a row edits its name (on a label row: the code, or the meaning if that was clicked).
@@ -1211,9 +1234,9 @@
     var z = map.getZoom() < C.MINZOOM, l = legendById(brush), lab = brushLabel();
     var msg = !cur ? "Tracking · open a set, or select parcels and make a new one"
       : brush === "notes" ? "Tracking · click a parcel to open its notes"
-      : brush === "erase" ? "Tracking · click parcels (or Box / Polygon) to set them back to white"
-      : lab ? "Tracking · click parcels (or Box / Polygon) to add or remove “" + lab.code + "” · right-click for notes"
-      : "Tracking · click parcels (or Box / Polygon) to paint them “" + (l ? l.label : "") + "” · right-click for notes";
+      : brush === "erase" ? "Tracking · click parcels (or Box / Polygon) to set them back to white · Esc to stop"
+      : lab ? "Tracking · click parcels (or Box / Polygon) to add or remove “" + lab.code + "” · right-click for notes · Esc to stop"
+      : "Tracking · click parcels (or Box / Polygon) to paint them “" + (l ? l.label : "") + "” · right-click for notes · Esc to stop";
     C.setHint(msg + (z ? " · zoom in to load parcels" : ""));
   }
   map.on("zoomend", updateHint);
@@ -1226,11 +1249,16 @@
     layerVisibility(); renderPanel(); updateHint();
   }
   document.getElementById("trackBtn").addEventListener("click", function(){ setOpen(!open); });
-  document.addEventListener("keydown", function(e){ if(e.key === "Escape" && cardKey && !document.querySelector(".modal:not([hidden]):not(.floating)")) closeCard(); });
+  document.addEventListener("keydown", function(e){
+    if(e.key !== "Escape") return;
+    if(cardKey && !document.querySelector(".modal:not([hidden]):not(.floating)")) closeCard();
+    else if(painting() && !escBusy) setBrush("notes");
+  });
 
   // ---------- Hooks for index.html ----------
   window.MTTrack = {
     active: function(){ return open && !!cur; },
+    painting: painting,
     // Is this parcel (norm'd geocode) drawn by the open set right now?
     draws: function(k){ return !!(open && cur && cur.parcels[k] && cur.parcels[k].shape); },
     lvOf: function(g){ return lvOf(norm(g)); },
