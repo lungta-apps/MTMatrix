@@ -93,7 +93,7 @@
   }
   var sets = [], cur = null;
   var brush = "notes";               // "notes" (open the card), a legend id (paint), "lab:<id>" (label), or "erase"
-  var open = false, cardKey = null, cardFeature = null, cardFresh = null;
+  var open = false, cardKey = null, cardFeature = null, cardFresh = null, mineOpen = null;
 
   function legendById(id){ return cur && cur.legend.filter(function(l){ return l.id === id; })[0] || null; }
   function labelById(id){ return cur && cur.labels.filter(function(l){ return l.id === id; })[0] || null; }
@@ -115,6 +115,20 @@
     (open && cur ? [cur] : sets).forEach(function(s){
       var p = s.parcels[k];
       if(p && p.lv && (!best || p.lv > best.ymd)) best = {ymd: p.lv, set: s.name};
+    });
+    return best;
+  }
+
+  // What the user typed in about a parcel (p.mine: address, lot, builder; "at" = when). Kept apart from the state's
+  // address, which never overwrites it. Like the LV date: from the open set, or with none open the latest in any set.
+  var MINE = [["address", "Address", "e.g. 5412 Example St", 80], ["lot", "Lot & block", "e.g. Lot 3, Block 2", 60], ["builder", "Builder", "", 60]];
+  function hasMine(p){ return !!p.mine && MINE.some(function(f){ return p.mine[f[0]]; }); }
+  function infoOf(k){
+    var best = null;
+    (open && cur ? [cur] : sets).forEach(function(s){
+      var p = s.parcels[k];
+      if(p && hasMine(p) && (!best || String(p.mine.at) > String(best.at)))
+        best = {address: p.mine.address || "", lot: p.mine.lot || "", builder: p.mine.builder || "", at: p.mine.at, set: s.name};
     });
     return best;
   }
@@ -416,6 +430,7 @@
     if(p) setTimeout(function(){ var t = document.getElementById("trkNote"); if(t) t.focus(); }, 0);
   }
   function closeCard(){
+    commitMine();
     var was = cardKey; cardKey = null; cardFeature = null; cardFresh = null;
     var el = document.getElementById("trkCard"); if(el) el.hidden = true;
     if(was) drawAll();
@@ -435,14 +450,39 @@
     if(inp && inp.value !== ymd) inp.value = ymd;
     if(clr) clr.hidden = !ymd;
   }
+  // Saved as each box is left (or Enter), without re-drawing the card under someone who is tabbing through the boxes.
+  function setMine(p, field, inp){
+    var v = inp.value.replace(/\s+/g, " ").trim(), m = p.mine || {};
+    inp.value = v;
+    if((m[field] || "") === v) return;
+    if(v) m[field] = v; else delete m[field];
+    m.at = nowIso(); p.mine = m;
+    if(!hasMine(p)) delete p.mine;
+    save(cur); C.refreshList();   // the Properties list and the map's house numbers show it too
+    var t = document.getElementById("trkAddr"); if(t) t.innerHTML = titleHtml(p, "");
+    if(p.fresh) renderPanel();
+  }
+  // Save a box that is still being typed in before the card closes or is re-drawn (each box knows its own lot).
+  function commitMine(){
+    var a = document.activeElement, p = a && a.dataset && a.dataset.mine && cur && cur.parcels[a.dataset.lot];
+    if(p) setMine(p, a.dataset.mine, a);
+  }
+  // The card's address: the state's, else the one typed in (marked), else a note that there is none.
+  function titleHtml(p, addr){
+    addr = (p && p.address) || addr;
+    if(addr) return esc(addr);
+    if(p && p.mine && p.mine.address) return '<span class="trk-mine">' + esc(p.mine.address) + '</span> <span class="trk-yours">yours</span>';
+    return '<span class="trk-muted">No address on file</span>';
+  }
   function renderCard(){
+    commitMine();
     var el = document.getElementById("trkCard");
     if(!cardKey || !cur){ el.hidden = true; return; }
     var p = cur.parcels[cardKey], f = cardFeature;
     var addr = (p && p.address) || f.properties.ADDRESS || "", csz = (p && p.csz) || f.properties.CITYSTATEZIP || "";
     var geo = (p && p.geocode) || f.properties.PARCELID;
     var h = '<div class="trk-card-head" title="Drag to move · double-click to put it back"><span class="trk-grip" aria-hidden="true">⠿</span><div class="trk-card-title">'
-      + '<div class="trk-addr">' + (addr ? esc(addr) : '<span class="trk-muted">No address on file</span>') + '</div>'
+      + '<div class="trk-addr" id="trkAddr">' + titleHtml(p, addr) + '</div>'
       + (csz ? '<div class="trk-muted">' + esc(csz) + '</div>' : '')
       + '<div class="trk-geo">' + esc(geo) + '</div></div>'
       + '<button class="trk-x" data-k="close" title="Close" aria-label="Close">&times;</button></div>'
@@ -465,6 +505,13 @@
       + '<button class="trk-link" data-k="lvtoday" title="Set the LV date to today">Today</button>'
       + '<button class="trk-link danger" data-k="lvclear" title="Clear the LV date"' + (p.lv ? '' : ' hidden') + '>Clear</button>'
       + '</div>';
+    // Your info: open when there's something in it or the state has no address; otherwise a link to open it.
+    if(hasMine(p) || !p.address || mineOpen === cardKey){
+      h += '<div class="trk-lbl">Your info <span class="trk-yours">typed in by you</span></div><div class="trk-minebox">' + MINE.map(function(f){
+        return '<label for="trkMine_' + f[0] + '">' + esc(f[1]) + '</label><input id="trkMine_' + f[0] + '" class="trk-date" data-mine="' + f[0] + '" data-lot="' + esc(cardKey) + '" maxlength="' + f[3] + '" placeholder="' + esc(f[2])
+          + '" autocomplete="off" value="' + esc((p.mine && p.mine[f[0]]) || "") + '">';
+      }).join("") + '</div>';
+    } else h += '<div class="trk-row"><button class="trk-link" data-k="addmine">+ Add your own info</button></div>';
     h += '<div class="trk-lbl">Labels</div>';
     if(cur.labels.length){
       h += '<div class="trk-chips">' + cur.labels.map(function(l){
@@ -535,6 +582,7 @@
         refresh(cur.parcels[cardKey], f);
         save(cur); drawAll(); renderPanel(); renderCard(); fillShapes(); checkDetails();
       }
+      else if(k === "addmine" && p){ mineOpen = cardKey; renderCard(); document.getElementById("trkMine_address").focus(); }
       else if(k === "lvtoday" && p) setLv(p, todayYmd());
       else if(k === "lvclear" && p) setLv(p, "");
       else if(k === "toglab" && p){
@@ -553,11 +601,12 @@
         save(cur); drawAll(); renderPanel(); renderCard();
       }
       else if(k === "untrack" && p){
-        if((p.notes.length || p.history.length) && !confirm("Remove this parcel from “" + cur.name + "”? Its notes and history will be deleted.")) return;
+        if((p.notes.length || p.history.length || hasMine(p)) && !confirm("Remove this parcel from “" + cur.name + "”? Its notes, history and the info you typed in will be deleted.")) return;
         delete cur.parcels[cardKey]; save(cur); drawAll(); renderPanel(); renderCard(); C.refreshList();
       }
     });
     el.addEventListener("change", function(e){
+      if(e.target.dataset.mine){ var mp = cur && cur.parcels[e.target.dataset.lot]; if(mp) setMine(mp, e.target.dataset.mine, e.target); return; }
       var p = cur && cur.parcels[cardKey];
       if(!p) return;
       if(e.target.id === "trkLv"){ setLv(p, e.target.value); return; }
@@ -565,6 +614,7 @@
       setStatus(p, e.target.value || null); save(cur); drawAll(); renderPanel(); renderCard();
     });
     el.addEventListener("keydown", function(e){
+      if(e.target.dataset.mine && e.key === "Enter"){ e.preventDefault(); e.target.blur(); }
       if(e.target.id === "trkNote" && e.key === "Enter" && (e.ctrlKey || e.metaKey)){ e.preventDefault(); addNote(); }
     });
   })();
@@ -676,7 +726,7 @@
         + '<span class="trk-muted trk-count">' + plural(c._total, "parcel") + '</span></div>';
       var news = freshKeys(cur);
       if(news.length) h += '<div class="trk-fresh"><div class="trk-fresh-head">New state details · ' + plural(news.length, "lot") + '<button class="trk-link" data-k="clearnew" title="Take the flags off these lots">Clear all</button></div><div class="trk-fresh-list">'
-        + news.map(function(k){ var p = cur.parcels[k]; return '<button class="trk-link" data-k="opennew" data-id="' + esc(k) + '" title="Show this lot and open its card">' + esc(p.address || p.geocode) + '</button>'; }).join("") + '</div></div>';
+        + news.map(function(k){ var p = cur.parcels[k]; return '<button class="trk-link" data-k="opennew" data-id="' + esc(k) + '" title="Show this lot and open its card">' + esc(p.address || (p.mine && p.mine.address) || p.geocode) + '</button>'; }).join("") + '</div></div>';
       h += '<div class="trk-lbl">Colors · click one, then click parcels</div><div class="trk-brushes">';
       h += '<button class="trk-brush' + (brush === "notes" ? " on" : "") + '" data-brush="notes"><span class="trk-ico">✎</span><span class="trk-bl">Notes — click a parcel to open it</span></button>';
       cur.legend.forEach(function(l){
@@ -1184,6 +1234,7 @@
     // Is this parcel (norm'd geocode) drawn by the open set right now?
     draws: function(k){ return !!(open && cur && cur.parcels[k] && cur.parcels[k].shape); },
     lvOf: function(g){ return lvOf(norm(g)); },
+    infoOf: function(g){ return infoOf(norm(g)); },
     parcelClick: parcelClick,
     parcelRightClick: function(feat){ openCard(feat); },
     paintMany: paintMany,

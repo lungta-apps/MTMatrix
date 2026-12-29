@@ -125,6 +125,11 @@
 .trk-lab-ic span{position:absolute;transform:translate(-50%,8px);white-space:nowrap;padding:1px 5px;border-radius:4px;
   background:rgba(3,6,12,.82);border:1px solid rgba(255,255,255,.4);color:#fff;font:700 10.5px var(--font-mono);letter-spacing:.04em;pointer-events:none}
 .trk-note-ic{border-radius:50%;background:#f2a33a;border:1.5px solid #03060c;box-shadow:0 0 0 1px rgba(255,255,255,.6);pointer-events:none}
+/* What the user typed in about a lot: amber, so it never reads as state data. */
+.trk-mine{color:#ffcf85}
+.trk-yours{padding:1px 6px;border-radius:999px;border:1px solid rgba(242,163,58,.55);color:#ffcf85;font:600 9.5px var(--font-core);letter-spacing:0;text-transform:none;white-space:nowrap}
+.trk-minebox{display:grid;grid-template-columns:auto 1fr;gap:5px 9px;align-items:center;font-size:12px}
+.trk-minebox .trk-date{width:100%;padding:5px 9px}
 /* The state added details for a lot that had none: green dot on the map, tag in the list of sets, box in the panel / card. */
 .trk-fresh-ic{background:#4ed98a}
 .trk-newtag{flex:none;padding:1px 7px;border-radius:999px;background:rgba(78,217,138,.18);border:1px solid #4ed98a;color:#b8f5d1;font:700 10.5px var(--font-mono)}
