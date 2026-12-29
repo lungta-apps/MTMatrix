@@ -635,6 +635,8 @@ function arcgisToGeoJSON(features) {
         // Street address rides along when the query asked for it (/api/parcels does, for parcel tracking).
         if (a.AddressLine1) props.ADDRESS = String(a.AddressLine1).trim();
         if (a.CityStateZip) props.CITYSTATEZIP = String(a.CityStateZip).trim();
+        // No tax year = the state has no details on it yet (only known when the query asked for TaxYear).
+        if ("TaxYear" in a && !a.TaxYear) props.NODETAILS = true;
         const taxUrl = countyTaxUrl(props.PARCELID, a.PropertyID);
         if (taxUrl) props.TAXURL = taxUrl;
         return { type: "Feature", properties: props, geometry: { type: "Polygon", coordinates: f.geometry.rings } };
@@ -717,17 +719,20 @@ app.get("/api/parcels", async (req, res) => {
     return res.status(400).json({ error: "bbox must be 'west,south,east,north'." });
   }
   const [w, s, e, n] = bbox;
+  // &blank=1: only the lots with no state details yet (few enough to show for a whole town at once).
+  const blankOnly = req.query.blank === "1";
   // Simplify geometry proportional to the view width so payloads stay small and fast
   // regardless of zoom (outlines look identical at map zoom; avoids the 30s timeout on
   // heavy full-geometry responses when ArcGIS is slow).
   const maxOffset = Math.abs(e - w) / 4000;
   try {
     const data = await arcgisFetch({
+      ...(blankOnly ? { where: "TaxYear IS NULL" } : {}),
       geometry: `${w},${s},${e},${n}`,
       geometryType: "esriGeometryEnvelope",
       inSR: "4326",
       spatialRel: "esriSpatialRelIntersects",
-      outFields: "PARCELID,PropertyID,AddressLine1,CityStateZip",
+      outFields: "PARCELID,PropertyID,AddressLine1,CityStateZip,TaxYear",
       returnGeometry: "true",
       outSR: "4326",
       maxAllowableOffset: String(maxOffset),

@@ -624,11 +624,14 @@
   // (white looked aqua).
   var HIDDEN_STYLE={opacity:0,fillOpacity:0};
   function isTracked(k){ return !!(window.MTTrack && MTTrack.draws(k)); }
+  // Lots the state has no details on yet (new subdivisions, mostly): pink, like their "No details yet" tag in the list.
+  var BLANK_STYLE={color:"#e061c9",weight:1,opacity:0.75,fillColor:"#e061c9",fillOpacity:0.2};
   function parcelStyle(feat){
     if(isTracked(norm(feat.properties.PARCELID))) return HIDDEN_STYLE;
     var sel = mapSet()[norm(feat.properties.PARCELID)];
     return sel
       ? {color:"#6ae6f7",weight:2,opacity:1,fillColor:"#22c2e0",fillOpacity:0.25}
+      : feat.properties.NODETAILS ? BLANK_STYLE
       : {color:"#3fd8f0",weight:0.8,opacity:0.35,fillColor:"#1e2942",fillOpacity:0.05};
   }
   // What messages call a property: its address, or the geocode for a new lot the state has no details on yet.
@@ -658,7 +661,7 @@
       layer.on("mouseout",function(){ layer.setStyle(parcelStyle(feat)); });
     }
   }).addTo(map);
-  function restyle(){ parcelLayer.setStyle(parcelStyle); drawListed(); }
+  function restyle(){ parcelLayer.setStyle(parcelStyle); blankLayer.setStyle(blankStyle); drawListed(); }
 
   // ---- Address numbers on the parcels ----
   // Zoomed in (ADDRZOOM+), each loaded parcel shows just its house number ("1946" from "1946 AVENUE C").
@@ -740,7 +743,7 @@
     listedDrawn[k].eachLayer(function(l){ l.setStyle(hide ? HIDDEN_STYLE : l instanceof L.CircleMarker ? LISTED_DOT : LISTED_STYLE); });
   }
   // The open tracking set, or what's in it, changed.
-  function trackedChanged(){ parcelLayer.setStyle(parcelStyle); Object.keys(listedDrawn).forEach(styleListed); }
+  function trackedChanged(){ parcelLayer.setStyle(parcelStyle); blankLayer.setStyle(blankStyle); Object.keys(listedDrawn).forEach(styleListed); }
   var listedRun=null;
   // noShape[k]: Montana's parcel map has no shape for it. shapeFail[k]: lookups that errored (retried up to 3 times).
   var noShape={}, shapeFail={}, retryTimer=null;
@@ -786,10 +789,33 @@
     if(b) map.fitBounds(b,{maxZoom:17,padding:[40,40]});
   }
 
+  // Zoomed out past the clickable parcels, the lots with no state details are still drawn, so new subdivisions
+  // stand out across town. A bit more than the view is loaded, so small moves don't need a new request.
+  var BLANKZOOM=12, BLANK_HINT=" · pink = no state details yet";
+  // Selected and tracked lots are drawn by their own layers at these zooms, so no pink under them.
+  function blankStyle(feat){ var k=norm(feat.properties.PARCELID); return isTracked(k) || mapSet()[k] ? HIDDEN_STYLE : BLANK_STYLE; }
+  var blankLayer=L.geoJSON(null,{style:blankStyle,interactive:false}).addTo(map), blankBox=null, blankRun=0;
+  async function loadBlankLots(){
+    var z=map.getZoom(), run=++blankRun;
+    if(z>=MINZOOM || z<BLANKZOOM){ blankLayer.clearLayers(); blankBox=null; return; }
+    if(!(blankBox && blankBox.contains(map.getBounds()))){
+      var b=map.getBounds().pad(0.3);
+      try{
+        var res=await fetch("/api/parcels?blank=1&bbox="+encodeURIComponent([b.getWest(),b.getSouth(),b.getEast(),b.getNorth()].join(",")));
+        var fc=await res.json();
+        if(!res.ok || run!==blankRun) return;   // failed (the next move tries again), or the map has moved on
+        blankLayer.clearLayers(); blankLayer.addData(fc); blankLayer.bringToBack();
+        blankBox=fc.exceededTransferLimit ? null : b;
+      }catch(e){ return; }
+    }
+    if(blankLayer.getLayers().length && !(window.MTTrack && MTTrack.active())) setHint("Zoom in to load clickable parcels"+BLANK_HINT);
+  }
+
   var loadTimer=null;
   function scheduleLoad(){ clearTimeout(loadTimer); loadTimer=setTimeout(loadParcelsInView,350); }
   async function loadParcelsInView(){
-    if(map.getZoom() < MINZOOM){ parcelLayer.clearLayers(); addrLayer.clearLayers(); setHint("Zoom in to load clickable parcels"); if(window.MTTrack) MTTrack.afterParcelsLoad(); return; }
+    if(map.getZoom() < MINZOOM){ parcelLayer.clearLayers(); addrLayer.clearLayers(); setHint("Zoom in to load clickable parcels"); loadBlankLots(); if(window.MTTrack) MTTrack.afterParcelsLoad(); return; }
+    loadBlankLots();   // takes them off: from here in, the parcels themselves are pink
     var b=map.getBounds();
     var bbox=[b.getWest(),b.getSouth(),b.getEast(),b.getNorth()].join(",");
     setHint("Loading parcels…");
@@ -803,11 +829,13 @@
       drawAddrLabels();
       focusLayer.eachLayer(function(l){ if(l.bringToFront) l.bringToFront(); });   // keep the amber highlight above freshly loaded parcels
       var n=(fc.features||[]).length;
-      setHint(n+" parcel"+(n===1?"":"s")+" in view"+(fc.exceededTransferLimit?" (zoom in for all)":"")+" · click to add or find in table · right-click to remove");
+      setHint(n+" parcel"+(n===1?"":"s")+" in view"+(fc.exceededTransferLimit?" (zoom in for all)":"")+" · click to add or find in table · right-click to remove"
+        +((fc.features||[]).some(function(f){ return f.properties.NODETAILS; })?BLANK_HINT:""));
       if(window.MTTrack) MTTrack.afterParcelsLoad();   // tracking mode: keep painted parcels on top + its own hint
     }catch(e){ setHint("Could not load parcels"); }
   }
   map.on("moveend", scheduleLoad);
+  setTimeout(loadBlankLots,600);   // the first view, before the map is ever moved
   map.on("moveend", function(){ if(rows.length) render(); });
   map.on("zoomend", function(){ listedVisibility(); });
 
