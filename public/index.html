@@ -629,11 +629,17 @@
 
   // ---- Address numbers on the parcels ----
   // Zoomed in (ADDRZOOM+), each loaded parcel shows just its house number ("1946" from "1946 AVENUE C").
+  // Parcels with no address (new lots, mostly) show the part of the geocode that differs within a section instead.
   var ADDRZOOM = 18;
   var addrLayer = L.layerGroup();
   function houseNumber(addr){
     var m = /^\s*(\d+[A-Z]?(?:\s*-\s*\d+[A-Z]?)?(?:\s+1\/2)?)(?=\s|$)/i.exec(addr||"");
     return m ? m[1].replace(/\s*-\s*/,"-") : "";
+  }
+  // "3-08-11" from 03-1032-29-3-08-11-0000. The last four are added only when they aren't 0000 (condos, units).
+  function shortGeocode(pid){
+    var m = /^\d{8}(\d)(\d{2})(\d{2})([0-9A-Z]{4})$/i.exec(String(pid||"").replace(/-/g,""));
+    return m ? m[1]+"-"+m[2]+"-"+m[3]+(m[4]==="0000" ? "" : "-"+m[4]) : "";
   }
   // A point that is always inside the parcel (a bounds center can miss an L-shaped lot): take the outline's
   // biggest ring, run a horizontal line through its middle, and use the middle of the widest stretch inside.
@@ -663,7 +669,7 @@
   function drawAddrLabels(){
     addrLayer.clearLayers();
     parcelLayer.eachLayer(function(l){
-      var f=l.feature, num=f && houseNumber(f.properties.ADDRESS);
+      var f=l.feature, num=f && (f.properties.ADDRESS ? houseNumber(f.properties.ADDRESS) : shortGeocode(f.properties.PARCELID));
       if(!num) return;
       var c=labelPoint(f.geometry);
       if(c) L.marker(c,{interactive:false,keyboard:false,
