@@ -342,6 +342,24 @@ app.get("/api/tax-years", async (req, res) => {
   }
 });
 
+// A new lot: on the state's parcel map with a geocode, but with no property record for any year yet.
+// Same shape as a normal /api/slice answer with everything empty, so it can be listed and tracked.
+// Null if the parcel has records for some other year, or isn't on the map (e.g. a mistyped geocode).
+async function newLot(geocode) {
+  if (sortYears(await cadastralFetch("/v1/TaxYear", { geocode })).length) return null;
+  if (!(await findParcel(geocode)).length) return null;
+  return {
+    property: {
+      geocode, noDetails: true, taxYear: null, propertyType: "No details yet", cls: "vac",
+      address: "No state details yet", cityStateZip: "", category: null, subCategory: null,
+      landType: null, countyTaxUrl: null,
+    },
+    dwelling: null, appraisals: [], features: [],
+    land: { market: [], ag: [], agTotalAcres: null },
+    owners: [], warnings: [],
+  };
+}
+
 // ---------------------------------------------------------------------------
 // THE endpoint:  GET /api/slice?geocode=...&taxYear=...
 // Returns a normalized shape so the frontend never sees Montana's raw payload.
@@ -364,6 +382,8 @@ app.get("/api/slice", async (req, res) => {
     if (!taxYear) {
       const years = sortYears(await cadastralFetch("/v1/TaxYear", { geocode }));
       if (years.length === 0) {
+        const bare = await newLot(geocode);
+        if (bare) return res.json(bare);
         return res.status(404).json({ error: "No tax years found for that geocode. Check the number." });
       }
       taxYear = years[0];
@@ -379,6 +399,8 @@ app.get("/api/slice", async (req, res) => {
       }
     }
     if (!summary || !summary.geoCode) {
+      const bare = await newLot(geocode);
+      if (bare) return res.json(bare);
       return res.status(404).json({ error: "No property details found for that geocode and tax year. If the parcel was split recently, the state may not have added its details yet." });
     }
 
@@ -622,9 +644,7 @@ function arcgisToGeoJSON(features) {
 
 // One parcel by geocode — tries PARCELID formatting variants (formatting is
 // inconsistent in the layer, so we try as-is, hyphen-stripped, and upper-case).
-app.get("/api/parcel", async (req, res) => {
-  const geocode = cleanGeocode(req.query.geocode);
-  if (!geocode) return res.status(400).json({ error: "Invalid geocode." });
+async function findParcel(geocode) {
   // The layer stores PARCELID without hyphens, so try that form first. One variant
   // erroring (ArcGIS sometimes errors on a particular form) doesn't stop the others.
   const variants = [...new Set([
@@ -644,16 +664,23 @@ app.get("/api/parcel", async (req, res) => {
         f: "json",
       });
       if (Array.isArray(data.features) && data.features.length > 0) {
-        return res.json(arcgisToGeoJSON(data.features));
+        return data.features;
       }
     } catch (err) {
       lastErr = err;
     }
   }
-  if (lastErr) {
-    return res.status(lastErr.status || 502).json({ error: `Parcel geometry lookup failed (${lastErr.message}).` });
+  if (lastErr) throw lastErr;
+  return [];
+}
+app.get("/api/parcel", async (req, res) => {
+  const geocode = cleanGeocode(req.query.geocode);
+  if (!geocode) return res.status(400).json({ error: "Invalid geocode." });
+  try {
+    return res.json(arcgisToGeoJSON(await findParcel(geocode)));
+  } catch (err) {
+    return res.status(err.status || 502).json({ error: `Parcel geometry lookup failed (${err.message}).` });
   }
-  return res.json({ type: "FeatureCollection", features: [] });
 });
 
 // All parcels intersecting a map view. bbox = west,south,east,north (lng/lat).

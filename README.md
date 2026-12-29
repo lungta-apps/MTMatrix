@@ -115,7 +115,7 @@ Leaflet 1.9.4 and SheetJS 0.18.5 (cdnjs); MapLibre GL 5.24.0 and @maplibre/mapli
 
 | Route | What it does | Source |
 |---|---|---|
-| `GET /api/slice?geocode=&taxYear=` | One property: summary, dwelling details + depreciation ratings, appraisal history (total value per year), the unified feature list, `land` (Market Land + Ag/Forest items, `/MarketLand` + `/v1/AgForest`) and `owners` (`/v1/Properties/Owner`). `taxYear` is optional (defaults to the parcel's newest year). | cadastralapi |
+| `GET /api/slice?geocode=&taxYear=` | One property: summary, dwelling details + depreciation ratings, appraisal history (total value per year), the unified feature list, `land` (Market Land + Ag/Forest items, `/MarketLand` + `/v1/AgForest`) and `owners` (`/v1/Properties/Owner`). `taxYear` is optional (defaults to the parcel's newest year). A new lot that is on the parcel map but has no records for any year comes back with its geocode, `property.noDetails: true` and everything else empty. | cadastralapi |
 | `GET /api/tax-years` | Tax years Montana has released, newest first. Checks five sample parcels (`YEAR_PROBES`); a year counts once most of them have it | cadastralapi |
 | `GET /api/parcel?geocode=` | One parcel's shape as GeoJSON | ArcGIS |
 | `GET /api/parcels?bbox=w,s,e,n` | All parcel shapes in the map view (simplified), with `ADDRESS` / `CITYSTATEZIP` when on file | ArcGIS |

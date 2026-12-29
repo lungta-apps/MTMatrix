@@ -142,6 +142,8 @@
 
   // ---------- Selected parcels (the Properties list) ----------
   function selRows(){ return C.rows() || []; }
+  // A new lot the state has no details on yet has no address to save ("No state details yet" is only a stand-in).
+  function rowAddress(r){ return r.property.noDetails ? "" : r.property.address || ""; }
   function selNotIn(s){ return selRows().filter(function(r){ return !(s && s.parcels[norm(r.property.geocode)]); }); }
   function addRows(s, rows){
     var n = 0;
@@ -149,7 +151,7 @@
       var k = norm(r.property.geocode);
       if(!k || s.parcels[k]) return;
       var f = C.loadedFeature(k);
-      s.parcels[k] = {geocode: r.property.geocode, address: r.property.address || "", csz: r.property.cityStateZip || "",
+      s.parcels[k] = {geocode: r.property.geocode, address: rowAddress(r), csz: r.property.cityStateZip || "",
         status: null, labels: [], notes: [], history: [], shape: f ? f.geometry : null, added: nowIso()};
       n++;
     });
@@ -262,7 +264,7 @@
   // Keep a member's address + shape current from what the map has loaded.
   function refresh(p, feat){
     var row = findRow(keyOf(feat));
-    p.address = feat.properties.ADDRESS || p.address || (row && row.property.address) || "";
+    p.address = feat.properties.ADDRESS || p.address || (row && rowAddress(row)) || "";
     p.csz = feat.properties.CITYSTATEZIP || p.csz || (row && row.property.cityStateZip) || "";
     if(feat.geometry && !p.shape) p.shape = feat.geometry;
   }

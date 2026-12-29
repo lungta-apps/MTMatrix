@@ -598,6 +598,8 @@
       ? {color:"#6ae6f7",weight:2,opacity:1,fillColor:"#22c2e0",fillOpacity:0.25}
       : {color:"#3fd8f0",weight:0.8,opacity:0.35,fillColor:"#1e2942",fillOpacity:0.05};
   }
+  // What messages call a property: its address, or the geocode for a new lot the state has no details on yet.
+  function rowName(r){ return r.property.noDetails ? r.property.geocode : (r.property.address||r.property.geocode); }
   function isListed(pid){ return rows.some(function(r){ return norm(r.property.geocode)===norm(pid); }); }
   var parcelLayer = L.geoJSON(null,{
     style:parcelStyle,
@@ -860,7 +862,7 @@
     }catch(e){ if(seq===focusSeq) showToast("Couldn't load the map shape for this parcel"); }
     if(opts.from==="map" && row){
       var tableOpen=!$("tableModal").hidden || popAlive();
-      showToast((row.property.address||row.property.geocode)+(tableOpen?" highlighted in the table":" highlighted in Properties"));
+      showToast(rowName(row)+(tableOpen?" highlighted in the table":" highlighted in Properties"));
     }
   }
   function loadedShape(k){
@@ -1210,7 +1212,7 @@
       var data=await res.json();
       if(!res.ok){ lastError=data.error||("Lookup failed ("+res.status+")"); render(); return; }
       rows.unshift(data);
-      if(data.warnings && data.warnings.length) showToast(data.warnings[0]); else showToast("Added "+data.property.address);
+      if(data.warnings && data.warnings.length) showToast(data.warnings[0]); else showToast("Added "+rowName(data));
       render(); restyle();
       if(fly) flyToGeocode(geocode);
     }catch(e){ lastError="Couldn't reach the MTMatrix server. Is it running?"; render(); }
@@ -1221,7 +1223,7 @@
   function removeByPid(pid){
     var idx=rows.findIndex(function(r){ return norm(r.property.geocode)===norm(pid); });
     if(idx<0) return;
-    var addr=rows[idx].property.address;
+    var addr=rowName(rows[idx]);
     rows.splice(idx,1);
     render(); restyle();
     showToast("Removed "+addr);
